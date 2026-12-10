@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LexGo.hukum — Simulasi CAT &amp; Bank Soal Hukum Indonesia</title>
+  <meta name="description" content="Platform simulasi ujian CAT/CBT dan bank soal hukum Indonesia untuk persiapan Calon Hakim, CPNS Hukum Mahkamah Agung/Kejaksaan, dan Ujian Profesi Advokat (UPA).">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div id="app">
+    <div class="boot-splash">
+      <div class="splash-card">
+        <div class="brand-badge">⚖️</div>
+        <h2>LexGo.hukum</h2>
+        <p>Memuat ruang belajar &amp; simulasi CAT...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <!-- Modal Container -->
+  <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
+
+  <!-- Print Rapor Container (Hanya tampil saat cetak PDF) -->
+  <div id="print-rapor" class="print-only"></div>
+
+  <script src="./js/config.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

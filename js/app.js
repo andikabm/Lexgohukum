@@ -1,0 +1,2447 @@
+/* ==========================================================================
+   LexGo.hukum — Frontend SPA Engine (GAS-PRO-API + Scale Turbo)
+   Zero-delay SWR state, in-flight deduplication, anti-CORS POST, client CBT
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  const CONFIG = window.LEXGO_CONFIG || {};
+  const GAS_URL = String(CONFIG.GAS_URL || '').trim();
+  const IS_CONFIGURED = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(GAS_URL);
+
+  const LS_TOKEN = 'lexgo_token_v1';
+  const LS_BOOT = 'lexgo_boot_v1';
+  const LS_EXAM_PREFIX = 'lexgo_exam_v1_';
+
+  const _inflight = {};
+  let _writeEpoch = 0;
+  let _examInterval = null;
+
+  const STATE = {
+    route: 'landing', // landing | login | register | dashboard | biodata | paket | cat | review | pengumuman | akun | admin-*
+    token: localStorage.getItem(LS_TOKEN) || '',
+    boot: null,       // { user, paketList, riwayat, pengumuman, settings, stats }
+    publicData: null, // { totalSoal, totalPaket, paketPreview, pengumuman }
+    searchQuery: '',
+    chartFilterCat: 'Semua',
+    historyShowAll: false,
+    paketFilterCat: 'Semua',
+    annTab: 'pengumuman', // pengumuman | leaderboard
+    annFilterCat: 'Semua',
+    lbPaketId: '',
+    lbData: null,
+    exam: null,       // { sesiId, paket, questions, currentIdx, answers, flags, endTimeMs, waktuMulai }
+    review: null,     // { summary, reviewItems }
+    reviewFilter: 'semua',
+    reviewSearch: '',
+    admin: {
+      overview: null,
+      soalList: null,
+      soalFilterPaket: '',
+      soalFilterSub: '',
+      soalFilterDiff: '',
+      soalSearch: '',
+      soalPage: 1,
+      aksesList: null,
+      selectedAksesId: '',
+      usersList: null,
+      userSearch: '',
+      configData: null,
+      migrasiRes: null
+    },
+    mobileMenuOpen: false
+  };
+
+  // ========================================================================
+  // HELPERS
+  // ========================================================================
+  function esc(v) {
+    return String(v === undefined || v === null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function initials(name) {
+    const parts = String(name || 'LG').trim().split(/\s+/);
+    return ((parts[0] || '')[0] || 'L').toUpperCase() + ((parts[1] || '')[0] || '').toUpperCase();
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso).slice(0, 16);
+    return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function fmtRupiah(n) {
+    const num = Number(n || 0);
+    if (!num) return 'Gratis';
+    return 'Rp ' + num.toLocaleString('id-ID');
+  }
+
+  function fmtHMS(totalSec) {
+    const s = Math.max(0, Math.floor(totalSec));
+    const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
+    return `${hh} : ${mm} : ${ss}`;
+  }
+
+  function toast(msg, type = 'info') {
+    const root = document.getElementById('toast-root');
+    if (!root) return;
+    const el = document.createElement('div');
+    el.className = 'toast ' + type;
+    el.textContent = msg;
+    root.appendChild(el);
+    setTimeout(() => { el.remove(); }, 3400);
+  }
+
+  function openModal(html, wide = false) {
+    const root = document.getElementById('modal-root');
+    root.innerHTML = `<div class="modal-box ${wide ? 'wide' : ''}">${html}</div>`;
+    root.classList.remove('hidden');
+    root.onclick = function (e) {
+      if (e.target === root) closeModal();
+    };
+  }
+
+  function closeModal() {
+    const root = document.getElementById('modal-root');
+    root.classList.add('hidden');
+    root.innerHTML = '';
+  }
+
+  // ========================================================================
+  // API LAYER (Anti-CORS text/plain + Deduplication + Background Drain)
+  // ========================================================================
+  async function api(action, data = {}, opts = {}) {
+    if (!IS_CONFIGURED) {
+      return { success: false, message: 'URL backend GAS belum dikonfigurasi di js/config.js.' };
+    }
+    const isRead = /^(get|list|boot|public|adminOverview)/i.test(action);
+    if (!isRead) _writeEpoch++;
+
+    const key = _writeEpoch + '|' + action + '|' + JSON.stringify(data || {});
+    if (isRead && _inflight[key] && !opts.force) {
+      return _inflight[key];
+    }
+
+    const p = (async () => {
+      try {
+        const res = await fetch(GAS_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // WAJIB anti-CORS preflight
+          body: JSON.stringify({ action, token: STATE.token, data })
+        });
+        const json = await res.json();
+        if (json.code === 'AUTH_INVALID') {
+          logout(true);
+        }
+        if (json.nq && json.nq > 0) {
+          setTimeout(() => { api('drainNotif', {}, { silent: true }); }, 150);
+        }
+        return json;
+      } catch (err) {
+        if (!opts.silent) console.error('API error:', err);
+        return { success: false, message: 'Gagal terhubung ke server GAS: ' + (err.message || err) };
+      } finally {
+        delete _inflight[key];
+      }
+    })();
+
+    if (isRead) _inflight[key] = p;
+    return p;
+  }
+
+  async function refreshBoot(silent = false) {
+    if (!STATE.token) return;
+    const res = await api('boot', {}, { silent, force: true });
+    if (res.success && res.data) {
+      STATE.boot = res.data;
+      try { localStorage.setItem(LS_BOOT, JSON.stringify(res.data)); } catch (_) {}
+      render();
+    } else if (!silent && res.message) {
+      toast(res.message, 'error');
+    }
+  }
+
+  function logout(silent = false) {
+    STATE.token = '';
+    STATE.boot = null;
+    STATE.exam = null;
+    stopExamTimer();
+    localStorage.removeItem(LS_TOKEN);
+    localStorage.removeItem(LS_BOOT);
+    STATE.route = 'landing';
+    render();
+    if (!silent) toast('Anda telah keluar dari portal.', 'info');
+  }
+
+  function go(route) {
+    if (STATE.route === 'cat' && route !== 'cat' && STATE.exam) {
+      // Tetap simpan progress ujian di localStorage jika peserta berpindah sementara
+      saveExamToLS();
+      stopExamTimer();
+    }
+    STATE.route = route;
+    STATE.mobileMenuOpen = false;
+    render();
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  // ========================================================================
+  // SVG ICONS RINGAN
+  // ========================================================================
+  const ICO = {
+    scales: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>',
+    home: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>',
+    user: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+    exam: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+    book: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
+    bell: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+    card: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>',
+    settings: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+    logout: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>',
+    search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+    download: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    shield: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+    check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>',
+    menu: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>',
+    db: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>'
+  };
+
+  // ========================================================================
+  // RENDER DISPATCHER
+  // ========================================================================
+  function render() {
+    const app = document.getElementById('app');
+    if (!app) return;
+
+    if (!STATE.token) {
+      if (STATE.route === 'login' || STATE.route === 'register') {
+        app.innerHTML = renderAuthPage();
+      } else {
+        app.innerHTML = renderLandingPage();
+      }
+      bindEvents();
+      return;
+    }
+
+    if (!STATE.boot) {
+      app.innerHTML = `<div class="boot-splash"><div class="splash-card"><div class="brand-badge">${ICO.scales}</div><h2>LexGo.hukum</h2><p>Menyiapkan ruang belajar Anda...</p></div></div>`;
+      return;
+    }
+
+    const isAdminRoute = STATE.route.startsWith('admin-');
+    if (isAdminRoute && STATE.boot.user.role !== 'Admin') {
+      STATE.route = 'dashboard';
+    }
+
+    if (STATE.route === 'cat' && STATE.exam) {
+      app.innerHTML = renderShell(renderCatView(), false, true);
+    } else if (isAdminRoute) {
+      app.innerHTML = renderShell(renderAdminView(), true, false);
+    } else {
+      app.innerHTML = renderShell(renderParticipantView(), false, false);
+    }
+    bindEvents();
+  }
+
+  // ========================================================================
+  // 1. LANDING PAGE (beranda_masuk_portal_lexgo.hukum)
+  // ========================================================================
+  function renderLandingPage() {
+    const pub = STATE.publicData || {};
+    const totalSoal = pub.totalSoal ? (pub.totalSoal + '+') : '1.240+';
+    const pakets = pub.paketPreview || [];
+
+    return `
+      <div class="landing-shell">
+        <header class="landing-nav">
+          <div class="landing-nav-inner">
+            <a href="#top" class="brand-lockup">
+              <span class="brand-icon-box">${ICO.scales}</span>
+              <span>LexGo.hukum</span>
+            </a>
+            <nav class="landing-links">
+              <a href="#top" class="active">Beranda</a>
+              <a href="#program-seleksi">Program Seleksi</a>
+              <a href="#keunggulan">Keunggulan</a>
+              <a href="#paket-preview">Paket Try Out</a>
+            </nav>
+            <div class="landing-actions">
+              <button class="btn btn-secondary" data-action="go" data-route="login">Masuk</button>
+              <button class="btn btn-primary" data-action="go" data-route="register">Daftar Peserta</button>
+            </div>
+          </div>
+        </header>
+
+        <main class="landing-main" id="top">
+          ${!IS_CONFIGURED ? `<div style="background:#FEF9C3;border:1px solid #F59E0B;color:#854D0E;padding:10px 16px;border-radius:10px;margin-bottom:20px;font-size:13px;">
+            ⚠️ <b>Mode Pratinjau Frontend:</b> Isi <code>GAS_URL</code> di <code>js/config.js</code> dengan URL <code>/exec</code> Google Apps Script agar login &amp; penyimpanan data aktif.
+          </div>` : ''}
+
+          <div class="hero-pill">✨ Simulasi CAT &amp; Bank Soal Hukum Terkurasi</div>
+          <h1 class="hero-title">Taklukkan Seleksi Profesi &amp; Instansi Hukum dengan Simulasi CAT Akurat</h1>
+          <p class="hero-sub">
+            Persiapan terstruktur untuk seleksi <b>Calon Hakim</b>, <b>CPNS Hukum</b> (Mahkamah Agung &amp; Kejaksaan),
+            serta <b>Ujian Profesi Advokat (UPA)</b> berbasis pengalaman nyata praktisi hukum.
+          </p>
+          <div class="hero-cta-row">
+            <button class="btn btn-primary" data-action="go" data-route="register">Mulai Latihan Gratis →</button>
+            <button class="btn btn-secondary" data-action="go" data-route="login">Masuk ke Akun</button>
+          </div>
+
+          <section class="feature-strip" id="keunggulan">
+            <div class="feature-card">
+              <div class="feat-ico red">⏱️</div>
+              <div>
+                <h4>Simulasi CAT Time-Boxed</h4>
+                <p>Uji ketahanan waktu sesuai standar ujian resmi dengan auto-save.</p>
+              </div>
+            </div>
+            <div class="feature-card">
+              <div class="feat-ico gold">⚖️</div>
+              <div>
+                <h4>Pembahasan Praktisi Hukum</h4>
+                <p>Analisis pasal, doktrin, dan yurisprudensi dari lulusan seleksi resmi.</p>
+              </div>
+            </div>
+            <div class="feature-card">
+              <div class="feat-ico green">📊</div>
+              <div>
+                <h4>Rapor &amp; Grafik Evaluasi</h4>
+                <p>Pantau progres skor, akurasi per sub-materi, dan passing grade.</p>
+              </div>
+            </div>
+          </section>
+
+          <div class="kpi-strip">
+            <div class="kpi-stat">
+              <strong>${esc(totalSoal)}</strong>
+              <span>Soal Terkurasi &amp; Pembahasan</span>
+            </div>
+            <div class="kpi-stat">
+              <strong>3</strong>
+              <span>Jalur Seleksi Hukum Utama</span>
+            </div>
+            <div class="kpi-stat">
+              <strong>Evaluasi Instan</strong>
+              <span>Skor, Passing Grade &amp; Rapor PDF</span>
+            </div>
+          </div>
+
+          <section id="program-seleksi" style="margin-bottom:44px;">
+            <div class="section-eyebrow">JALUR PERSIAPAN</div>
+            <div class="section-head-row">
+              <h2>Program Seleksi</h2>
+              <p>Pilih jalur ujian sesuai target karier hukum Anda.</p>
+            </div>
+            <div class="program-grid">
+              <div class="program-card">
+                <div>
+                  <div class="feat-ico red">🏛️</div>
+                  <h3>Calon Hakim</h3>
+                  <p>Simulasi CAT &amp; Latihan Soal Hukum Acara Perdata, Pidana, Kelembagaan MA, dan Kode Etik KEPPH.</p>
+                </div>
+                <div class="program-foot">
+                  <span class="pill pill-warning">Fokus Yudisial</span>
+                  <button class="btn btn-ghost" data-action="go" data-route="register">Mulai →</button>
+                </div>
+              </div>
+              <div class="program-card">
+                <div>
+                  <div class="feat-ico gold">📖</div>
+                  <h3>CPNS Hukum</h3>
+                  <p>Persiapan Analis Perkara Peradilan Mahkamah Agung, Kejaksaan, serta kementerian/lembaga terkait.</p>
+                </div>
+                <div class="program-foot">
+                  <span class="pill pill-danger">SKB &amp; CAT</span>
+                  <button class="btn btn-ghost" data-action="go" data-route="register">Mulai →</button>
+                </div>
+              </div>
+              <div class="program-card">
+                <div>
+                  <div class="feat-ico red">⚖️</div>
+                  <h3>Ujian Profesi Advokat (UPA)</h3>
+                  <p>Bank soal intensif Hukum Acara Perdata, Pidana, PTUN, Surat Kuasa Khusus, dan Kode Etik Advokat.</p>
+                </div>
+                <div class="program-foot">
+                  <span class="pill pill-success">Profesi Advokat</span>
+                  <button class="btn btn-ghost" data-action="go" data-route="register">Mulai →</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          ${pakets.length ? `
+          <section id="paket-preview">
+            <div class="section-eyebrow">KATALOG TRYOUT</div>
+            <div class="section-head-row">
+              <h2>Paket Simulasi Tersedia</h2>
+              <p>Masuk atau daftar untuk langsung mengerjakan paket simulasi CAT.</p>
+            </div>
+            <div class="packages-grid">
+              ${pakets.slice(0, 3).map(p => `
+                <div class="package-card">
+                  <div>
+                    <span class="pill pill-neutral">${esc(p.KategoriSeleksi)}</span>
+                    <h3 style="margin:12px 0 6px;font-size:16px;">${esc(p.JudulPaket)}</h3>
+                    <p style="font-size:13px;color:var(--text-secondary);margin:0;">${esc(p.Deskripsi)}</p>
+                    <div class="package-spec-box">${esc(p.JumlahSoal)} Soal • ${esc(p.DurasiMenit)} Menit • Passing Grade ${esc(p.PassingGrade)}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <strong>${fmtRupiah(p.Harga)}</strong>
+                    <button class="btn btn-primary btn-sm" data-action="go" data-route="login">Coba Paket →</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </section>` : ''}
+        </main>
+
+        <footer class="landing-footer">
+          <div class="landing-footer-inner">
+            <span>LexGo.hukum — Platform Simulasi CAT &amp; Bank Soal Hukum Indonesia</span>
+            <span><a href="#darurat" data-action="go-darurat">Akses Pengelola</a></span>
+          </div>
+        </footer>
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // 2. AUTH PAGE (Login / Register / Darurat)
+  // ========================================================================
+  function renderAuthPage() {
+    const isReg = STATE.route === 'register';
+    const isDarurat = window.location.hash === '#darurat';
+
+    return `
+      <div class="auth-page">
+        <div class="auth-card">
+          <div class="auth-header">
+            <div class="brand-badge">${ICO.scales}</div>
+            <h1>${isReg ? 'Daftar Akun LexGo.hukum' : (isDarurat ? 'Masuk Pengelola (Darurat)' : 'Masuk ke Portal LexGo.hukum')}</h1>
+            <p>${isReg ? 'Mulai latihan simulasi CAT hukum terkurasi praktisi' : 'Simulasi CAT &amp; Bank Soal Hukum Indonesia'}</p>
+          </div>
+
+          ${isReg ? `
+            <form id="form-register">
+              <div class="field">
+                <label>Nama Lengkap</label>
+                <input class="input" name="nama" required placeholder="Contoh: Budi Santoso, S.H.">
+              </div>
+              <div class="field">
+                <label>Email Aktif</label>
+                <input class="input" type="email" name="email" required placeholder="nama@email.com">
+              </div>
+              <div class="field">
+                <label>Target Seleksi Utama</label>
+                <select class="select" name="targetSeleksi">
+                  <option value="Calon Hakim">Calon Hakim</option>
+                  <option value="CPNS Hukum">CPNS Hukum (MA / Kejaksaan / Kemenkumham)</option>
+                  <option value="UPA">Ujian Profesi Advokat (UPA)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Instansi / Asal Kampus</label>
+                <input class="input" name="instansiAsal" placeholder="Opsional: Pengadilan / FH Universitas...">
+              </div>
+              <div class="field">
+                <label>Kata Sandi (min. 6 karakter)</label>
+                <input class="input" type="password" name="password" minlength="6" required placeholder="••••••">
+              </div>
+              <button class="btn btn-primary btn-full" type="submit" id="btn-auth-submit">Buat Akun &amp; Masuk</button>
+            </form>
+            <div class="auth-divider">Sudah memiliki akun?</div>
+            <button class="btn btn-secondary btn-full" data-action="go" data-route="login">Masuk ke Portal</button>
+          ` : `
+            <form id="form-login">
+              <div class="field">
+                <label>${isDarurat ? 'Username Pengelola' : 'Email / Username'}</label>
+                <input class="input" name="email" required value="${isDarurat ? 'darurat' : ''}" placeholder="nama@email.com">
+              </div>
+              <div class="field">
+                <label>Kata Sandi</label>
+                <input class="input" type="password" name="password" required placeholder="••••••">
+              </div>
+              <button class="btn btn-primary btn-full" type="submit" id="btn-auth-submit">Masuk ke Portal</button>
+            </form>
+            <div class="auth-divider">Belum punya akun peserta?</div>
+            <div style="display:grid;gap:8px;">
+              <button class="btn btn-secondary btn-full" data-action="go" data-route="register">Daftar Peserta Baru</button>
+              <button class="btn btn-ghost btn-full" data-action="go" data-route="landing">← Kembali ke Beranda Utama</button>
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // 3. SHELL SIDEBAR + MAIN WORKSPACE
+  // ========================================================================
+  function renderShell(contentHtml, isAdminMode, isCatMode) {
+    const user = STATE.boot.user || {};
+    const paketList = STATE.boot.paketList || [];
+    const pengumuman = STATE.boot.pengumuman || [];
+    const activePaketCount = paketList.filter(p => p.aksesStatus === 'Aktif').length;
+
+    const participantNav = [
+      { id: 'dashboard', label: 'Beranda', icon: ICO.home },
+      { id: 'biodata', label: 'Biodata', icon: ICO.user },
+      { id: 'paket', label: 'Try Out', icon: ICO.exam, badge: activePaketCount || '' },
+      { id: 'latihan', label: 'Latihan Soal', icon: ICO.book },
+      { id: 'pengumuman', label: 'Pengumuman', icon: ICO.bell, badge: pengumuman.length || '' },
+      { id: 'pembayaran', label: 'Pembayaran', icon: ICO.card },
+      { id: 'akun', label: 'Akun', icon: ICO.settings }
+    ];
+
+    const adminNav = [
+      { id: 'admin-overview', label: 'Overview', icon: ICO.home },
+      { id: 'admin-soal', label: 'Paket & Bank Soal', icon: ICO.exam },
+      { id: 'admin-verif', label: 'Verifikasi Bayar', icon: ICO.card },
+      { id: 'admin-users', label: 'Direktori Peserta', icon: ICO.user },
+      { id: 'admin-pengumuman', label: 'Pengumuman', icon: ICO.bell },
+      { id: 'admin-sistem', label: 'Pengaturan & Migrasi', icon: ICO.db }
+    ];
+
+    const navList = isAdminMode ? adminNav : participantNav;
+    const activeRoute = STATE.route === 'cat' ? 'paket' : (STATE.route === 'review' ? 'dashboard' : STATE.route);
+    const useProtrude = !isAdminMode && !isCatMode && activeRoute === 'dashboard';
+
+    return `
+      <div class="app-shell ${isAdminMode ? 'admin-mode' : ''}">
+        <aside class="sidebar ${STATE.mobileMenuOpen ? 'open' : ''}">
+          <div class="sidebar-brand">
+            <div class="sidebar-brand-icon">${ICO.scales}</div>
+            <div class="sidebar-brand-text">
+              <strong>LexGo.hukum</strong>
+              <small>${isAdminMode ? 'Panel Admin' : 'Portal Peserta'}</small>
+            </div>
+          </div>
+
+          <nav class="sidebar-nav">
+            ${navList.map(item => {
+              const isAct = activeRoute === item.id;
+              const cls = isAct ? (useProtrude ? 'active-protrude' : 'active-pill') : '';
+              return `
+                <button class="nav-item ${cls}" data-action="nav" data-route="${item.id}">
+                  <span class="nav-item-left">${item.icon}<span>${item.label}</span></span>
+                  ${item.badge ? `<span class="nav-badge">${item.badge}</span>` : ''}
+                </button>
+              `;
+            }).join('')}
+          </nav>
+
+          ${!isAdminMode && !isCatMode ? `
+            <div class="sidebar-promo">
+              <strong>Paket Tryout Terkurasi</strong>
+              <p>Uji ketahanan waktu CAT Calon Hakim, CPNS MA &amp; UPA.</p>
+              <button class="btn btn-amber-solid btn-sm btn-full" data-action="nav" data-route="paket">Lihat Paket</button>
+            </div>
+          ` : ''}
+
+          <div class="sidebar-footer">
+            ${user.role === 'Admin' ? `
+              <button class="nav-item foot-btn" data-action="nav" data-route="${isAdminMode ? 'dashboard' : 'admin-overview'}">
+                <span class="nav-item-left">${ICO.shield}<span>${isAdminMode ? 'Portal Peserta' : 'Panel Admin'}</span></span>
+              </button>
+            ` : ''}
+            <button class="nav-item foot-btn" data-action="logout">
+              <span class="nav-item-left">${ICO.logout}<span>Keluar</span></span>
+            </button>
+          </div>
+        </aside>
+
+        <div class="main-workspace ${isCatMode ? 'slate-bg' : ''}">
+          ${!isCatMode ? renderTopBar(user, isAdminMode) : ''}
+          ${contentHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTopBar(user, isAdminMode) {
+    return `
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu-btn" data-action="toggle-mobile-menu" aria-label="Buka menu">${ICO.menu}</button>
+          <div class="search-box">
+            <span class="search-ico">${ICO.search}</span>
+            <input type="text" id="global-search-input" value="${esc(STATE.searchQuery)}" placeholder="${isAdminMode ? 'Cari soal, peserta, atau paket...' : 'Cari paket ujian atau materi hukum...'}">
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button class="notif-btn" data-action="nav" data-route="pengumuman" title="Lihat Pengumuman">
+            ${ICO.bell}
+            ${(STATE.boot.pengumuman || []).length ? '<span class="notif-dot"></span>' : ''}
+          </button>
+          <div class="user-chip">
+            <div class="user-chip-text">
+              <strong>${esc(user.nama || 'Peserta')}</strong>
+              <small>${esc(user.role === 'Admin' ? 'Administrator' : ('Peserta ' + (user.targetSeleksi || '')))}</small>
+            </div>
+            <div class="avatar-circle">${esc(initials(user.nama))}</div>
+          </div>
+        </div>
+      </header>
+    `;
+  }
+
+  // ========================================================================
+  // 4. PARTICIPANT VIEWS
+  // ========================================================================
+  function renderParticipantView() {
+    switch (STATE.route) {
+      case 'dashboard': return renderDashboard();
+      case 'biodata': return renderBiodata();
+      case 'paket':
+      case 'latihan':
+      case 'pembayaran': return renderKatalogPaket();
+      case 'review': return renderReviewView();
+      case 'pengumuman': return renderPengumumanLeaderboard();
+      case 'akun': return renderBiodata(true);
+      default: return renderDashboard();
+    }
+  }
+
+  function renderDashboard() {
+    const boot = STATE.boot;
+    const user = boot.user;
+    const riwayatAll = boot.riwayat || [];
+    const pakets = boot.paketList || [];
+
+    // Filter chart & list by category + search
+    const q = STATE.searchQuery.toLowerCase().trim();
+    const filteredHistory = riwayatAll.filter(r => {
+      const matchCat = STATE.chartFilterCat === 'Semua' || r.KategoriSeleksi === STATE.chartFilterCat;
+      const matchQ = !q || String(r.JudulPaket).toLowerCase().includes(q) || String(r.KategoriSeleksi).toLowerCase().includes(q);
+      return matchCat && matchQ;
+    });
+
+    const chartSource = filteredHistory.slice(0, 8).reverse();
+    const maxScore = Math.max(100, ...chartSource.map(r => Math.max(r.SkorTotal, r.PassingGrade || 0)));
+    const bestScore = chartSource.length ? Math.max(...chartSource.map(r => r.SkorTotal)) : 0;
+
+    const displayedHistory = STATE.historyShowAll ? filteredHistory : filteredHistory.slice(0, 5);
+    const nextPkg = pakets.find(p => p.aksesStatus === 'Aktif') || pakets[0];
+
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>Ringkasan Belajar</h1>
+            <p>Pantau perkembangan skor CAT dan kesiapan ujian hukum Anda (${esc(user.targetSeleksi)}).</p>
+          </div>
+          <div class="page-head-actions">
+            <button class="btn btn-secondary" data-action="export-history-csv">${ICO.download} Ekspor Excel/CSV</button>
+            <button class="btn btn-primary" data-action="print-dashboard-pdf">${ICO.download} Unduh Laporan PDF</button>
+          </div>
+        </div>
+
+        <div class="card chart-card">
+          <div class="chart-toolbar">
+            <div class="chart-filters">
+              <span class="pill pill-neutral">Total Sesi: ${boot.stats.totalSelesai} • Rata-rata: ${boot.stats.rataSkor} • Lulus: ${boot.stats.persenLulus}%</span>
+              <select class="select" style="width:auto;min-height:34px;padding:4px 12px;" id="dash-cat-filter">
+                <option value="Semua" ${STATE.chartFilterCat === 'Semua' ? 'selected' : ''}>Semua Seleksi</option>
+                <option value="Calon Hakim" ${STATE.chartFilterCat === 'Calon Hakim' ? 'selected' : ''}>Calon Hakim</option>
+                <option value="CPNS Hukum" ${STATE.chartFilterCat === 'CPNS Hukum' ? 'selected' : ''}>CPNS Hukum</option>
+                <option value="UPA" ${STATE.chartFilterCat === 'UPA' ? 'selected' : ''}>UPA</option>
+              </select>
+            </div>
+            <div class="chart-legend">
+              <span><i class="legend-dot" style="background:var(--rose-bar)"></i>Skor Tryout</span>
+              <span><i class="legend-dot" style="background:var(--gold)"></i>Skor Terbaik / Lulus</span>
+            </div>
+          </div>
+
+          ${chartSource.length ? `
+            <div class="bar-chart-wrap">
+              <div class="chart-gridlines">
+                <div class="chart-gridline"><span>${maxScore}</span></div>
+                <div class="chart-gridline"><span>${Math.round(maxScore * 0.66)}</span></div>
+                <div class="chart-gridline"><span>${Math.round(maxScore * 0.33)}</span></div>
+                <div class="chart-gridline"><span>0</span></div>
+              </div>
+              ${chartSource.map((r, i) => {
+                const pct = Math.max(10, Math.round((r.SkorTotal / maxScore) * 100));
+                const isBest = r.SkorTotal === bestScore;
+                return `
+                  <div class="bar-col ${isBest ? 'highlight' : ''}" data-action="open-review" data-sesi="${esc(r.SesiID)}">
+                    <div class="bar-tooltip">Skor: ${r.SkorTotal} | ${esc(r.StatusLulus)}</div>
+                    <div class="bar-stick" style="height:${pct}%"></div>
+                    <span class="bar-label">S${i + 1}</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <div class="empty-state">
+              <div class="empty-ico">📊</div>
+              <h3>Belum Ada Grafik Perkembangan</h3>
+              <p>Selesaikan simulasi CAT pertama Anda untuk melihat statistik skor di sini.</p>
+              <button class="btn btn-primary btn-sm" data-action="nav" data-route="paket">Pilih Paket Simulasi</button>
+            </div>
+          `}
+        </div>
+
+        <div class="dashboard-split">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <h2 style="font-size:17px;">Riwayat Ujian Terbaru</h2>
+              ${filteredHistory.length > 5 ? `<button class="btn btn-ghost btn-sm" data-action="toggle-history-all">${STATE.historyShowAll ? 'Ringkas' : 'Lihat Semua (' + filteredHistory.length + ')'}</button>` : ''}
+            </div>
+
+            ${displayedHistory.length ? `
+              <div class="history-list">
+                ${displayedHistory.map(r => {
+                  const pillCls = r.StatusLulus === 'Lulus' ? 'pill-success' : 'pill-danger';
+                  return `
+                    <div class="history-row">
+                      <div class="history-main">
+                        <strong>${esc(r.JudulPaket)}</strong>
+                        <small>${esc(fmtDate(r.WaktuSelesai))} • ${r.PersentaseBenar}% Benar</small>
+                      </div>
+                      <div class="history-meta">
+                        <span class="mono" style="font-weight:700;">Skor: ${r.SkorTotal}</span>
+                        <span class="pill ${pillCls}">${esc(r.StatusLulus)}</span>
+                        <button class="btn btn-ghost btn-sm" data-action="open-review" data-sesi="${esc(r.SesiID)}">Pembahasan</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : `
+              <div class="empty-state">
+                <div class="empty-ico">⚖️</div>
+                <h3>Belum Ada Riwayat Ujian</h3>
+                <p>Mulai simulasi CAT untuk mendapatkan evaluasi skor instan.</p>
+                <button class="btn btn-primary btn-sm" data-action="nav" data-route="paket">Mulai Simulasi Pertama</button>
+              </div>
+            `}
+          </div>
+
+          <div class="highlight-promo-card">
+            <span class="pill pill-danger">📅 Rekomendasi Tryout</span>
+            <h3>${nextPkg ? esc(nextPkg.JudulPaket) : 'Simulasi CAT Hukum'}</h3>
+            <p>${nextPkg ? esc(nextPkg.Deskripsi) : 'Persiapkan diri menghadapi ujian seleksi profesi dan instansi hukum.'}</p>
+            ${nextPkg ? `
+              <div class="promo-spec-box">
+                <span>Durasi &amp; Soal</span>
+                <strong>${nextPkg.DurasiMenit} Menit • ${nextPkg.JumlahSoal} Soal</strong>
+              </div>
+              <button class="btn btn-primary btn-full" data-action="start-exam" data-paket="${esc(nextPkg.PaketID)}">Mulai Simulasi →</button>
+            ` : `
+              <button class="btn btn-primary btn-full" data-action="nav" data-route="paket">Jelajahi Paket →</button>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderKatalogPaket() {
+    const pakets = STATE.boot.paketList || [];
+    const q = STATE.searchQuery.toLowerCase().trim();
+    const isPaymentFocus = STATE.route === 'pembayaran';
+
+    const filtered = pakets.filter(p => {
+      const catMatch = STATE.paketFilterCat === 'Semua' || p.KategoriSeleksi === STATE.paketFilterCat;
+      const qMatch = !q || String(p.JudulPaket).toLowerCase().includes(q) || String(p.Deskripsi).toLowerCase().includes(q);
+      const payMatch = !isPaymentFocus || p.IsBerbayar || p.aksesStatus !== 'Aktif';
+      return catMatch && qMatch && payMatch;
+    });
+
+    const cats = ['Semua', 'Calon Hakim', 'CPNS Hukum', 'UPA'];
+
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>${isPaymentFocus ? 'Pembayaran &amp; Akses Paket Tryout' : (STATE.route === 'latihan' ? 'Latihan Soal &amp; Bank Materi' : 'Katalog Simulasi Try Out CAT')}</h1>
+            <p>Pilih paket simulasi CAT/CBT hukum sesuai target ujian Anda dan kelola status aksesnya.</p>
+          </div>
+        </div>
+
+        <div class="filter-pills">
+          ${cats.map(c => `
+            <button class="filter-pill ${STATE.paketFilterCat === c ? 'active' : ''}" data-action="filter-paket-cat" data-cat="${esc(c)}">${esc(c)}</button>
+          `).join('')}
+        </div>
+
+        ${filtered.length ? `
+          <div class="packages-grid">
+            ${filtered.map(p => {
+              let badgeCls = 'pill-neutral', badgeTxt = 'Terkunci';
+              if (p.aksesStatus === 'Aktif') { badgeCls = 'pill-success'; badgeTxt = '● Aktif'; }
+              else if (p.aksesStatus === 'Menunggu') { badgeCls = 'pill-warning'; badgeTxt = '● Menunggu Verifikasi'; }
+              else if (p.aksesStatus === 'Ditolak') { badgeCls = 'pill-danger'; badgeTxt = '✕ Ditolak'; }
+
+              return `
+                <div class="package-card card-hover">
+                  <div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                      <span class="pill pill-neutral nowrap">${esc(p.KategoriSeleksi)}</span>
+                      <span class="pill ${badgeCls} nowrap">${badgeTxt}</span>
+                    </div>
+                    <h3 style="font-size:17px;margin:14px 0 6px;">${esc(p.JudulPaket)}</h3>
+                    <p style="font-size:13px;color:var(--text-secondary);margin:0;">${esc(p.Deskripsi)}</p>
+                    <div class="package-spec-box">
+                      📄 ${p.JumlahSoal} Soal • ⏱️ ${p.DurasiMenit} Menit • 🎯 Passing Grade ${p.PassingGrade}
+                    </div>
+                    ${p.catatanAdmin ? `<div style="font-size:12px;color:var(--danger-text);background:var(--danger-bg);padding:8px 10px;border-radius:8px;margin-bottom:12px;">Catatan Admin: ${esc(p.catatanAdmin)}</div>` : ''}
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:12px;border-top:1px solid var(--border);">
+                    <div>
+                      <small style="display:block;font-size:11px;color:var(--text-secondary);">Biaya Akses</small>
+                      <strong style="color:${p.Harga ? 'var(--text-heading)' : 'var(--success-text)'}">${fmtRupiah(p.Harga)}</strong>
+                    </div>
+                    ${p.aksesStatus === 'Aktif'
+                      ? `<button class="btn btn-primary" data-action="start-exam" data-paket="${esc(p.PaketID)}">Mulai Tes →</button>`
+                      : (p.aksesStatus === 'Menunggu'
+                        ? `<button class="btn btn-secondary" data-action="open-payment-modal" data-paket="${esc(p.PaketID)}">Perbarui Bukti</button>`
+                        : `<button class="btn btn-outline-crimson" data-action="open-payment-modal" data-paket="${esc(p.PaketID)}">Buka Akses / Bayar</button>`)
+                    }
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="empty-state">
+            <div class="empty-ico">📚</div>
+            <h3>Tidak Ada Paket yang Cocok</h3>
+            <p>Coba ubah filter kategori atau kata kunci pencarian Anda.</p>
+            <button class="btn btn-secondary btn-sm" data-action="filter-paket-cat" data-cat="Semua">Tampilkan Semua Paket</button>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // 5. RUANG SIMULASI CAT (ruang_simulasi_cat_lexgo.hukum)
+  // ========================================================================
+  function saveExamToLS() {
+    if (!STATE.exam) return;
+    try {
+      localStorage.setItem(LS_EXAM_PREFIX + STATE.exam.paket.PaketID, JSON.stringify({
+        sesiId: STATE.exam.sesiId,
+        answers: STATE.exam.answers,
+        flags: STATE.exam.flags,
+        endTimeMs: STATE.exam.endTimeMs,
+        waktuMulai: STATE.exam.waktuMulai,
+        currentIdx: STATE.exam.currentIdx
+      }));
+    } catch (_) {}
+  }
+
+  function clearExamFromLS(paketId) {
+    try { localStorage.removeItem(LS_EXAM_PREFIX + paketId); } catch (_) {}
+  }
+
+  function stopExamTimer() {
+    if (_examInterval) {
+      clearInterval(_examInterval);
+      _examInterval = null;
+    }
+  }
+
+  function startExamTimer() {
+    stopExamTimer();
+    _examInterval = setInterval(() => {
+      if (!STATE.exam || STATE.route !== 'cat') return;
+      const remSec = Math.max(0, Math.floor((STATE.exam.endTimeMs - Date.now()) / 1000));
+      const el = document.getElementById('cat-timer-val');
+      if (el) {
+        el.textContent = fmtHMS(remSec);
+        el.classList.toggle('urgent', remSec <= 300);
+      }
+      if (remSec <= 0) {
+        stopExamTimer();
+        toast('Waktu ujian habis! Jawaban Anda sedang dikumpulkan otomatis...', 'warning');
+        submitExamNow(true);
+      }
+    }, 1000);
+  }
+
+  function renderCatView() {
+    const ex = STATE.exam;
+    const qList = ex.questions || [];
+    const q = qList[ex.currentIdx] || qList[0];
+    const answeredCount = qList.filter(item => !!ex.answers[item.SoalID]).length;
+    const remSec = Math.max(0, Math.floor((ex.endTimeMs - Date.now()) / 1000));
+    const currentAns = ex.answers[q.SoalID] || '';
+    const isFlagged = !!ex.flags[q.SoalID];
+
+    return `
+      <header class="cat-topbar">
+        <div class="cat-topbar-left">
+          <button class="mobile-menu-btn" data-action="toggle-mobile-menu">${ICO.menu}</button>
+          <button class="cat-back-btn" data-action="nav" data-route="paket" title="Kembali ke daftar paket">←</button>
+          <div>
+            <strong style="font-family:var(--font-display);font-size:15.5px;">${esc(ex.paket.JudulPaket)}</strong>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span class="pill pill-danger">● Sesi Aktif</span>
+        </div>
+      </header>
+
+      <div class="cat-workspace">
+        <div class="cat-control-stack">
+          <div class="cat-mini-card">
+            <div class="cat-mini-label">Test</div>
+            <strong style="font-family:var(--font-display);font-size:14.5px;display:block;">${esc(q.SubMateri || ex.paket.KategoriSeleksi)}</strong>
+          </div>
+
+          <div class="cat-mini-card">
+            <div class="cat-mini-label"><span>Sisa Waktu</span><span>⏱️</span></div>
+            <div id="cat-timer-val" class="cat-timer-display ${remSec <= 300 ? 'urgent' : ''}">${fmtHMS(remSec)}</div>
+          </div>
+
+          <div class="cat-mini-card">
+            <div class="cat-mini-label">
+              <span>Soal</span>
+              <span style="color:var(--text-secondary);font-weight:500;">${answeredCount}/${qList.length} Terjawab</span>
+            </div>
+            <div class="cat-num-grid">
+              ${qList.map((item, idx) => {
+                const ans = !!ex.answers[item.SoalID];
+                const flg = !!ex.flags[item.SoalID];
+                const act = idx === ex.currentIdx;
+                let cls = '';
+                if (flg) cls += ' flagged';
+                else if (ans) cls += ' answered';
+                if (act) cls += ' active';
+                return `<button class="q-tile ${cls}" data-action="cat-jump" data-idx="${idx}">${idx + 1}</button>`;
+              }).join('')}
+            </div>
+            <div class="cat-legend">
+              <span><i class="leg-dot" style="background:var(--crimson-vivid)"></i>Dijawab</span>
+              <span><i class="leg-dot" style="background:var(--gold)"></i>Ragu-ragu</span>
+              <span><i class="leg-dot" style="background:#fff;border:1px solid var(--border-input)"></i>Belum</span>
+              <span><i class="leg-dot" style="background:#fff;border:2px solid var(--crimson-deep)"></i>Aktif</span>
+            </div>
+          </div>
+
+          <div class="cat-mini-card">
+            <div class="cat-mini-label">Target Passing Grade</div>
+            <strong style="font-family:var(--font-display);font-size:14px;">Nilai Ambang Batas: <span style="color:var(--crimson-vivid)">${ex.paket.PassingGrade}</span></strong>
+          </div>
+        </div>
+
+        <div class="cat-question-card">
+          <div class="cat-q-header">
+            <button class="btn btn-secondary btn-sm" data-action="cat-prev" ${ex.currentIdx === 0 ? 'disabled' : ''}>← Sebelumnya</button>
+            <div class="cat-q-title">
+              <strong>Pertanyaan ${ex.currentIdx + 1}</strong>
+              <small>${esc(q.SubMateri)} • ${esc(q.TingkatKesulitan)}</small>
+            </div>
+            <button class="btn btn-secondary btn-sm" data-action="cat-next" ${ex.currentIdx >= qList.length - 1 ? 'disabled' : ''}>Selanjutnya →</button>
+          </div>
+
+          <div class="cat-q-body">
+            <div>${esc(q.Pertanyaan).replace(/\n/g, '<br>')}</div>
+            ${q.GambarURL ? `<img class="cat-q-img" src="${esc(q.GambarURL)}" alt="Ilustrasi soal">` : ''}
+          </div>
+
+          <div class="cat-options">
+            ${['A', 'B', 'C', 'D', 'E'].map(opt => {
+              const text = q['Opsi' + opt];
+              if (!text) return '';
+              const sel = currentAns === opt;
+              return `
+                <div class="cat-option ${sel ? 'selected' : ''}" data-action="cat-select" data-soal="${esc(q.SoalID)}" data-opt="${opt}">
+                  <span class="cat-radio"></span>
+                  <div><b>${opt}.</b> ${esc(text)}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="cat-q-footer">
+            <button class="btn ${isFlagged ? 'btn-amber-solid' : 'btn-amber'}" data-action="cat-flag" data-soal="${esc(q.SoalID)}">
+              🚩 ${isFlagged ? 'Ditandai Ragu-ragu' : 'Tandai Ragu-ragu'}
+            </button>
+            <button class="btn btn-primary" data-action="cat-confirm-submit">Submit Jawaban ✓</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // 6. HASIL & PEMBAHASAN CAT (hasil_pembahasan_cat_lexgo.hukum)
+  // ========================================================================
+  function renderReviewView() {
+    const rev = STATE.review;
+    if (!rev) return '<div class="page-body"><div class="empty-state"><h3>Data pembahasan belum dimuat.</h3></div></div>';
+    const sum = rev.summary;
+    const items = rev.reviewItems || [];
+    const subMap = sum.SkorPerSubMateri || {};
+    const isPass = sum.StatusLulus === 'Lulus';
+    const durMin = Math.max(1, Math.round((sum.DurasiTerpakaiDetik || 0) / 60));
+
+    const q = STATE.reviewSearch.toLowerCase().trim();
+    const filteredItems = items.filter(it => {
+      if (STATE.reviewFilter === 'salah' && it.status === 'benar') return false;
+      if (STATE.reviewFilter === 'ragu' && !it.isFlagged) return false;
+      if (q && !String(it.Pertanyaan).toLowerCase().includes(q) && !String(it.SubMateri).toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <button class="btn btn-ghost btn-sm" style="margin-bottom:6px;padding-left:0;" data-action="nav" data-route="dashboard">← Kembali ke Ringkasan</button>
+            <h1>Hasil &amp; Pembahasan Simulasi CAT</h1>
+            <p>${esc(sum.JudulPaket)} • Diselesaikan pada ${esc(fmtDate(sum.WaktuSelesai))}</p>
+          </div>
+          <div class="page-head-actions">
+            <button class="btn btn-secondary" data-action="export-review-csv">${ICO.download} Ekspor CSV/Excel</button>
+            <button class="btn btn-primary" data-action="print-review-pdf">${ICO.download} Unduh Rapor PDF</button>
+          </div>
+        </div>
+
+        <div class="metrics-3col">
+          <div class="metric-card">
+            <div class="metric-card-top"><span>Skor Total</span><span>📊</span></div>
+            <div class="metric-big">${sum.SkorTotal} / ${sum.SkorMaksimal}</div>
+            <small style="color:var(--text-secondary);">Ambang batas kelulusan: ${sum.PassingGrade} poin</small>
+          </div>
+          <div class="metric-card">
+            <div class="metric-card-top"><span>Status Kelulusan</span><span>🛡️</span></div>
+            <div style="margin:6px 0 10px;">
+              <span class="pill ${isPass ? 'pill-success' : 'pill-danger'}" style="font-size:13px;padding:7px 14px;">
+                ${isPass ? '✓ LULUS PASSING GRADE' : '✕ BELUM LULUS PASSING GRADE'}
+              </span>
+            </div>
+            <small style="color:var(--text-secondary);">Kategori: ${esc(sum.KategoriSeleksi)}</small>
+          </div>
+          <div class="metric-card">
+            <div class="metric-card-top"><span>Durasi &amp; Akurasi</span><span>⏱️</span></div>
+            <div class="metric-big" style="font-size:21px;">${durMin} Menit | ${sum.PersentaseBenar}% Benar</div>
+            <div class="progress-track"><div class="progress-fill red" style="width:${sum.PersentaseBenar}%"></div></div>
+            <small style="color:var(--text-secondary);">${sum.benarCount} benar, ${sum.salahCount} salah, ${sum.kosongCount} kosong</small>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:22px;">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px;">
+            <div>
+              <h2 style="font-size:17px;">Akurasi per Sub-Materi Hukum</h2>
+              <small style="color:var(--text-secondary);">Persentase ketepatan jawaban berdasarkan bidang kompetensi hukum</small>
+            </div>
+            <div class="chart-legend">
+              <span><i class="legend-dot" style="background:var(--crimson-vivid)"></i>Optimal (&ge;75%)</span>
+              <span><i class="legend-dot" style="background:var(--gold)"></i>Perlu Evaluasi (&lt;75%)</span>
+            </div>
+          </div>
+          ${Object.keys(subMap).map(sub => {
+            const s = subMap[sub];
+            const pct = Number(s.persen || 0);
+            return `
+              <div class="submateri-row">
+                <div class="submateri-head">
+                  <span>${esc(sub)} (${s.benar}/${s.total})</span>
+                  <span class="mono nowrap">${pct}%</span>
+                </div>
+                <div class="progress-track">
+                  <div class="progress-fill ${pct >= 75 ? 'red' : 'amber'}" style="width:${pct}%"></div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
+          <h2 style="font-size:18px;">Tinjauan Soal &amp; Pembahasan Praktisi</h2>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <input class="input" style="width:210px;min-height:34px;padding:4px 10px;" id="rev-search-input" value="${esc(STATE.reviewSearch)}" placeholder="Cari isi soal/materi...">
+            <button class="filter-pill ${STATE.reviewFilter === 'semua' ? 'active' : ''}" data-action="rev-filter" data-val="semua">Semua Soal</button>
+            <button class="filter-pill ${STATE.reviewFilter === 'salah' ? 'active' : ''}" data-action="rev-filter" data-val="salah">Jawaban Salah</button>
+            <button class="filter-pill ${STATE.reviewFilter === 'ragu' ? 'active' : ''}" data-action="rev-filter" data-val="ragu">Ragu-ragu</button>
+          </div>
+        </div>
+
+        ${filteredItems.length ? filteredItems.map(it => {
+          const isOk = it.status === 'benar';
+          const userText = it.userAnswer ? (it.userAnswer + '. ' + (it['Opsi' + it.userAnswer] || '')) : 'Tidak dijawab';
+          const keyText = it.kunciJawaban + '. ' + (it['Opsi' + it.kunciJawaban] || '');
+          return `
+            <div class="review-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                  <span class="pill pill-neutral mono">Soal #${String(it.no).padStart(2, '0')}</span>
+                  <span style="font-weight:600;color:var(--text-secondary);">${esc(it.SubMateri)}</span>
+                  ${it.isFlagged ? '<span class="pill pill-warning">🚩 Ragu-ragu</span>' : ''}
+                </div>
+                <span class="pill ${isOk ? 'pill-success' : 'pill-danger'}">${isOk ? '✓ Benar' : '✕ Salah'}</span>
+              </div>
+              <p style="margin:0 0 12px;line-height:1.6;">${esc(it.Pertanyaan)}</p>
+              <div class="review-answers-grid">
+                <div class="ans-box ${isOk ? 'ok' : 'bad'}">
+                  <small style="display:block;color:var(--text-secondary);margin-bottom:3px;">Jawaban Peserta</small>
+                  <strong>${esc(userText)}</strong>
+                </div>
+                <div class="ans-box neutral">
+                  <small style="display:block;color:var(--text-secondary);margin-bottom:3px;">Kunci Jawaban</small>
+                  <strong>${esc(keyText)}</strong>
+                </div>
+              </div>
+              <div class="pembahasan-box">
+                <strong>⚖️ Pembahasan Praktisi</strong>
+                <div>${esc(it.pembahasan)}</div>
+              </div>
+            </div>
+          `;
+        }).join('') : `
+          <div class="empty-state">
+            <div class="empty-ico">🔍</div>
+            <h3>Tidak Ada Soal pada Filter Ini</h3>
+            <p>Ubah filter untuk melihat seluruh daftar pertanyaan dan pembahasan.</p>
+            <button class="btn btn-secondary btn-sm" data-action="rev-filter" data-val="semua">Tampilkan Semua Soal</button>
+          </div>
+        `}
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // 7. PENGUMUMAN & LEADERBOARD
+  // ========================================================================
+  function renderPengumumanLeaderboard() {
+    const anns = STATE.boot.pengumuman || [];
+    const pakets = STATE.boot.paketList || [];
+    if (!STATE.lbPaketId && pakets.length) STATE.lbPaketId = pakets[0].PaketID;
+
+    const q = STATE.searchQuery.toLowerCase().trim();
+    const filteredAnn = anns.filter(a => {
+      const catOk = STATE.annFilterCat === 'Semua' || a.Kategori === STATE.annFilterCat || a.Kategori === 'Semua';
+      const qOk = !q || String(a.Judul).toLowerCase().includes(q) || String(a.IsiRingkas).toLowerCase().includes(q);
+      return catOk && qOk;
+    });
+
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>Pengumuman &amp; Papan Peringkat</h1>
+            <p>Informasi resmi pembaruan bank soal serta peringkat skor tryout peserta.</p>
+          </div>
+        </div>
+
+        <div class="filter-pills">
+          <button class="filter-pill ${STATE.annTab === 'pengumuman' ? 'active' : ''}" data-action="ann-tab" data-tab="pengumuman">📢 Pengumuman Seleksi</button>
+          <button class="filter-pill ${STATE.annTab === 'leaderboard' ? 'active' : ''}" data-action="ann-tab" data-tab="leaderboard">🏆 Papan Peringkat (Leaderboard)</button>
+        </div>
+
+        ${STATE.annTab === 'pengumuman' ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+            ${['Semua', 'Calon Hakim', 'CPNS Hukum', 'UPA'].map(c => `
+              <button class="btn btn-sm ${STATE.annFilterCat === c ? 'btn-primary' : 'btn-secondary'}" data-action="ann-cat" data-cat="${esc(c)}">${esc(c)}</button>
+            `).join('')}
+          </div>
+          ${filteredAnn.length ? filteredAnn.map(a => `
+            <div class="card card-hover" style="margin-bottom:14px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+                <span class="pill pill-danger">${esc(a.Kategori)}</span>
+                <small style="color:var(--text-secondary);">${esc(a.TanggalTerbit)}</small>
+              </div>
+              <h3 style="font-size:16px;margin-bottom:6px;">${esc(a.Judul)}</h3>
+              <p style="margin:0;color:var(--text-secondary);line-height:1.6;">${esc(a.IsiRingkas)}</p>
+            </div>
+          `).join('') : `
+            <div class="empty-state">
+              <div class="empty-ico">📢</div>
+              <h3>Belum Ada Pengumuman Terbaru</h3>
+              <p>Informasi jadwal seleksi dan update soal akan tampil di halaman ini.</p>
+            </div>
+          `}
+        ` : renderLeaderboardPanel(pakets)}
+      </div>
+    `;
+  }
+
+  function renderLeaderboardPanel(pakets) {
+    const lb = STATE.lbData;
+    return `
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <label style="font-weight:600;">Paket Ujian:</label>
+            <select class="select" style="width:auto;min-width:260px;" id="lb-paket-select">
+              ${pakets.map(p => `<option value="${esc(p.PaketID)}" ${STATE.lbPaketId === p.PaketID ? 'selected' : ''}>${esc(p.JudulPaket)}</option>`).join('')}
+            </select>
+          </div>
+          <button class="btn btn-secondary btn-sm" data-action="load-lb">Muat Ulang Peringkat</button>
+        </div>
+
+        ${!lb ? `<div class="empty-state"><p>Memuat data papan peringkat...</p></div>` : (
+          lb.length ? `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Peringkat</th>
+                    <th>Nama Peserta</th>
+                    <th>Target Seleksi</th>
+                    <th>Skor Total</th>
+                    <th>Durasi</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${lb.map(row => `
+                    <tr style="${row.isMe ? 'background:var(--crimson-soft);' : ''}">
+                      <td class="mono" style="font-weight:700;">#${row.rank}</td>
+                      <td><strong>${esc(row.Nama)}</strong> ${row.isMe ? '<span class="pill pill-info">Anda</span>' : ''}</td>
+                      <td>${esc(row.TargetSeleksi)}</td>
+                      <td class="mono" style="font-weight:700;">${row.SkorTotal} (${row.PersentaseBenar}%)</td>
+                      <td class="mono">${Math.max(1, Math.round(row.DurasiTerpakaiDetik / 60))} mnt</td>
+                      <td><span class="pill ${row.StatusLulus === 'Lulus' ? 'pill-success' : 'pill-danger'}">${esc(row.StatusLulus)}</span></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : `<div class="empty-state"><div class="empty-ico">🏆</div><h3>Belum Ada Skor Tercatat</h3><p>Jadilah peserta pertama yang mencetak skor pada paket ini!</p></div>`
+        )}
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // 8. BIODATA & AKUN
+  // ========================================================================
+  function renderBiodata(focusSecurity = false) {
+    const u = STATE.boot.user;
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>${focusSecurity ? 'Pengaturan Akun &amp; Keamanan' : 'Biodata &amp; Target Seleksi'}</h1>
+            <p>Kelola informasi profil peserta dan keamanan kata sandi akun LexGo.hukum Anda.</p>
+          </div>
+        </div>
+
+        <div class="split-review">
+          <div class="card" style="text-align:center;">
+            <div class="avatar-circle" style="width:72px;height:72px;font-size:24px;margin:0 auto 14px;border-width:2px;">${esc(initials(u.nama))}</div>
+            <h2 style="font-size:19px;margin-bottom:6px;">${esc(u.nama)}</h2>
+            <p style="margin:0 0 12px;color:var(--text-secondary);">${esc(u.email)}</p>
+            <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;">
+              <span class="pill pill-danger">${esc(u.targetSeleksi || 'Peserta')}</span>
+              <span class="pill pill-success">● ${esc(u.statusAkun || 'Aktif')}</span>
+            </div>
+          </div>
+
+          <div style="display:grid;gap:18px;">
+            <form class="card" id="form-profile">
+              <h3 style="font-size:16px;margin-bottom:14px;">Informasi Biodata</h3>
+              <div class="field">
+                <label>Nama Lengkap</label>
+                <input class="input" name="nama" required value="${esc(u.nama)}" ${u.darurat ? 'disabled' : ''}>
+              </div>
+              <div class="field">
+                <label>Email</label>
+                <input class="input" value="${esc(u.email)}" disabled>
+              </div>
+              <div class="field">
+                <label>Target Seleksi Utama</label>
+                <select class="select" name="targetSeleksi" ${u.darurat ? 'disabled' : ''}>
+                  <option value="Calon Hakim" ${u.targetSeleksi === 'Calon Hakim' ? 'selected' : ''}>Calon Hakim</option>
+                  <option value="CPNS Hukum" ${u.targetSeleksi === 'CPNS Hukum' ? 'selected' : ''}>CPNS Hukum</option>
+                  <option value="UPA" ${u.targetSeleksi === 'UPA' ? 'selected' : ''}>Ujian Profesi Advokat (UPA)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Instansi / Asal Kampus</label>
+                <input class="input" name="instansiAsal" value="${esc(u.instansiAsal || '')}" ${u.darurat ? 'disabled' : ''}>
+              </div>
+              <button class="btn btn-primary" type="submit" ${u.darurat ? 'disabled' : ''}>Simpan Perubahan</button>
+            </form>
+
+            <form class="card" id="form-password">
+              <h3 style="font-size:16px;margin-bottom:14px;">Ubah Kata Sandi</h3>
+              <div class="field">
+                <label>Kata Sandi Lama</label>
+                <input class="input" type="password" name="oldPassword" required>
+              </div>
+              <div class="field">
+                <label>Kata Sandi Baru (min. 6 karakter)</label>
+                <input class="input" type="password" name="newPassword" minlength="6" required>
+              </div>
+              <button class="btn btn-secondary" type="submit">Perbarui Kata Sandi</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // 9. ADMIN PANEL (admin_bank_soal_lexgo.hukum + Verifikasi + Migrasi)
+  // ========================================================================
+  function renderAdminView() {
+    switch (STATE.route) {
+      case 'admin-overview': return renderAdminOverview();
+      case 'admin-soal': return renderAdminSoal();
+      case 'admin-verif': return renderAdminVerif();
+      case 'admin-users': return renderAdminUsers();
+      case 'admin-pengumuman': return renderAdminPengumuman();
+      case 'admin-sistem': return renderAdminSistem();
+      default: return renderAdminOverview();
+    }
+  }
+
+  function renderAdminOverview() {
+    const ov = STATE.admin.overview;
+    if (!ov) {
+      return `<div class="page-body"><div class="empty-state"><p>Memuat analitik Admin...</p></div></div>`;
+    }
+    const kpi = ov.kpi || {};
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>Dashboard Admin LexGo.hukum</h1>
+            <p>Ringkasan aktivitas peserta, antrean verifikasi pembayaran, dan kualitas bank soal.</p>
+          </div>
+          <div class="page-head-actions">
+            <button class="btn btn-secondary" data-action="reload-admin-ov">Muat Ulang</button>
+            <button class="btn btn-primary" data-action="nav" data-route="admin-soal">Kelola Bank Soal →</button>
+          </div>
+        </div>
+
+        <div class="kpi-4col">
+          <div class="metric-card">
+            <div class="metric-card-top"><span>Total Peserta</span><span>👥</span></div>
+            <div class="metric-big">${kpi.totalPeserta || 0}</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-card-top"><span>Total Sesi Tryout</span><span>📝</span></div>
+            <div class="metric-big">${kpi.totalSesi || 0}</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-card-top"><span>Total Butir Soal</span><span>⚖️</span></div>
+            <div class="metric-big">${kpi.totalSoal || 0}</div>
+          </div>
+          <div class="metric-card" style="border-color:${kpi.pendingVerif ? 'var(--gold)' : 'var(--border)'}">
+            <div class="metric-card-top"><span>Menunggu Verifikasi</span><span>💳</span></div>
+            <div class="metric-big" style="color:${kpi.pendingVerif ? 'var(--gold-text)' : 'var(--text-heading)'}">${kpi.pendingVerif || 0}</div>
+          </div>
+        </div>
+
+        <div class="dashboard-split" style="grid-template-columns:1fr 1fr;">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <h2 style="font-size:16px;">Verifikasi Pembayaran Terbaru</h2>
+              <button class="btn btn-ghost btn-sm" data-action="nav" data-route="admin-verif">Buka Antrean →</button>
+            </div>
+            ${(ov.pendingAkses || []).length ? ov.pendingAkses.map(a => `
+              <div class="history-row">
+                <div class="history-main">
+                  <strong>${esc(a.NamaUser)}</strong>
+                  <small>${esc(a.JudulPaket)} • ${fmtRupiah(a.Nominal)}</small>
+                </div>
+                <span class="pill pill-warning">${esc(a.StatusVerifikasi)}</span>
+              </div>
+            `).join('') : '<p style="color:var(--text-secondary);">Tidak ada pengajuan pembayaran tertunda.</p>'}
+          </div>
+
+          <div class="card">
+            <h2 style="font-size:16px;margin-bottom:12px;">Hasil Tryout Peserta Terbaru</h2>
+            ${(ov.recentHasil || []).length ? ov.recentHasil.map(h => `
+              <div class="history-row">
+                <div class="history-main">
+                  <strong>${esc(h.NamaUser)}</strong>
+                  <small>${esc(h.JudulPaket)}</small>
+                </div>
+                <div class="history-meta">
+                  <span class="mono" style="font-weight:700;">${h.SkorTotal}</span>
+                  <span class="pill ${h.StatusLulus === 'Lulus' ? 'pill-success' : 'pill-danger'}">${esc(h.StatusLulus)}</span>
+                </div>
+              </div>
+            `).join('') : '<p style="color:var(--text-secondary);">Belum ada sesi tryout yang diselesaikan.</p>'}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdminSoal() {
+    const pakets = STATE.boot.paketList || [];
+    const allSoal = STATE.admin.soalList;
+    const q = (STATE.admin.soalSearch || STATE.searchQuery || '').toLowerCase().trim();
+
+    let filtered = [];
+    let subList = [];
+    if (allSoal) {
+      subList = [...new Set(allSoal.map(s => s.SubMateri).filter(Boolean))];
+      filtered = allSoal.filter(s => {
+        if (STATE.admin.soalFilterPaket && s.PaketID !== STATE.admin.soalFilterPaket) return false;
+        if (STATE.admin.soalFilterSub && s.SubMateri !== STATE.admin.soalFilterSub) return false;
+        if (STATE.admin.soalFilterDiff && s.TingkatKesulitan !== STATE.admin.soalFilterDiff) return false;
+        if (q && !String(s.Pertanyaan).toLowerCase().includes(q) && !String(s.SoalID).toLowerCase().includes(q)) return false;
+        return true;
+      });
+    }
+
+    const perPage = 15;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+    if (STATE.admin.soalPage > totalPages) STATE.admin.soalPage = totalPages;
+    const startIdx = (STATE.admin.soalPage - 1) * perPage;
+    const pageRows = filtered.slice(startIdx, startIdx + perPage);
+    const pNameMap = {};
+    pakets.forEach(p => { pNameMap[p.PaketID] = p.JudulPaket; });
+
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>Manajemen Paket &amp; Bank Soal</h1>
+            <p>Kelola paket tryout CAT/CBT, butir soal hukum, tingkat kesulitan, dan kunci jawaban.</p>
+          </div>
+          <div class="page-head-actions">
+            <button class="btn btn-secondary" data-action="open-paket-modal">+ Tambah Paket</button>
+            <button class="btn btn-secondary" data-action="open-bulk-modal">+ Impor Soal Massal</button>
+            <button class="btn btn-primary" data-action="open-soal-modal">+ Tambah Soal</button>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:12px;overflow-x:auto;padding-bottom:8px;margin-bottom:16px;">
+          ${pakets.map(p => `
+            <div class="card" style="min-width:250px;padding:14px;flex-shrink:0;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+                <span class="pill pill-neutral">${esc(p.KategoriSeleksi)}</span>
+                <button class="btn btn-ghost btn-sm" style="padding:2px 8px;" data-action="edit-paket" data-paket="${esc(p.PaketID)}">Edit</button>
+              </div>
+              <strong style="display:block;font-size:13.5px;margin-bottom:4px;">${esc(p.JudulPaket)}</strong>
+              <small style="color:var(--text-secondary);">${p.JumlahSoal} Soal • ${p.DurasiMenit}m • PG ${p.PassingGrade} • ${fmtRupiah(p.Harga)}</small>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="admin-toolbar">
+          <input class="input" style="flex:1;min-width:200px;min-height:36px;" id="admin-soal-search" value="${esc(STATE.admin.soalSearch)}" placeholder="Cari ID soal atau cuplikan pertanyaan...">
+          <select class="select" style="width:auto;min-height:36px;" id="admin-filter-paket">
+            <option value="">Semua Paket Ujian</option>
+            ${pakets.map(p => `<option value="${esc(p.PaketID)}" ${STATE.admin.soalFilterPaket === p.PaketID ? 'selected' : ''}>${esc(p.JudulPaket)}</option>`).join('')}
+          </select>
+          <select class="select" style="width:auto;min-height:36px;" id="admin-filter-sub">
+            <option value="">Semua Sub-Materi</option>
+            ${subList.map(sub => `<option value="${esc(sub)}" ${STATE.admin.soalFilterSub === sub ? 'selected' : ''}>${esc(sub)}</option>`).join('')}
+          </select>
+          <select class="select" style="width:auto;min-height:36px;" id="admin-filter-diff">
+            <option value="">Semua Kesulitan</option>
+            <option value="Mudah" ${STATE.admin.soalFilterDiff === 'Mudah' ? 'selected' : ''}>Mudah</option>
+            <option value="Sedang" ${STATE.admin.soalFilterDiff === 'Sedang' ? 'selected' : ''}>Sedang</option>
+            <option value="Sulit" ${STATE.admin.soalFilterDiff === 'Sulit' ? 'selected' : ''}>Sulit</option>
+          </select>
+          <button class="btn btn-secondary btn-sm" data-action="export-soal-csv">${ICO.download} Ekspor CSV</button>
+        </div>
+
+        ${!allSoal ? `<div class="empty-state"><p>Memuat bank soal dari server...</p></div>` : (
+          pageRows.length ? `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID Soal</th>
+                    <th>Cuplikan Pertanyaan</th>
+                    <th>Paket</th>
+                    <th>Sub-Materi</th>
+                    <th>Kunci</th>
+                    <th>Kesulitan</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${pageRows.map(s => {
+                    const diffCls = s.TingkatKesulitan === 'Mudah' ? 'pill-success' : (s.TingkatKesulitan === 'Sulit' ? 'pill-danger' : 'pill-warning');
+                    return `
+                      <tr>
+                        <td class="mono" style="font-weight:700;white-space:nowrap;">${esc(s.SoalID)}</td>
+                        <td style="max-width:340px;">${esc(String(s.Pertanyaan).slice(0, 95))}${String(s.Pertanyaan).length > 95 ? '...' : ''}</td>
+                        <td>${esc(pNameMap[s.PaketID] || s.PaketID)}</td>
+                        <td>${esc(s.SubMateri)}</td>
+                        <td><span class="pill pill-neutral mono">${esc(s.KunciJawaban)}</span></td>
+                        <td><span class="pill ${diffCls}">${esc(s.TingkatKesulitan)}</span></td>
+                        <td style="white-space:nowrap;">
+                          <button class="btn btn-secondary btn-sm" data-action="edit-soal" data-soal="${esc(s.SoalID)}">Edit</button>
+                          <button class="btn btn-danger-outline btn-sm" data-action="delete-soal" data-soal="${esc(s.SoalID)}" data-paket="${esc(s.PaketID)}">Hapus</button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+              <div class="table-footer">
+                <span>Menampilkan ${startIdx + 1}–${Math.min(startIdx + perPage, filtered.length)} dari ${filtered.length} soal</span>
+                <div class="pagination">
+                  <button class="page-btn" data-action="soal-page" data-page="${Math.max(1, STATE.admin.soalPage - 1)}" ${STATE.admin.soalPage === 1 ? 'disabled' : ''}>Sebelumnya</button>
+                  <span class="pill pill-neutral">Hal ${STATE.admin.soalPage} / ${totalPages}</span>
+                  <button class="page-btn" data-action="soal-page" data-page="${Math.min(totalPages, STATE.admin.soalPage + 1)}" ${STATE.admin.soalPage === totalPages ? 'disabled' : ''}>Selanjutnya</button>
+                </div>
+              </div>
+            </div>
+          ` : `
+            <div class="empty-state">
+              <div class="empty-ico">📝</div>
+              <h3>Soal Tidak Ditemukan</h3>
+              <p>Belum ada butir soal untuk filter yang dipilih.</p>
+              <button class="btn btn-primary btn-sm" data-action="open-soal-modal">+ Tambah Soal Baru</button>
+            </div>
+          `
+        )}
+      </div>
+    `;
+  }
+
+  function renderAdminVerif() {
+    const list = STATE.admin.aksesList;
+    if (!list) return `<div class="page-body"><div class="empty-state"><p>Memuat antrean verifikasi...</p></div></div>`;
+
+    const pending = list.filter(a => a.StatusVerifikasi === 'Menunggu');
+    const selected = list.find(a => a.AksesID === STATE.admin.selectedAksesId) || pending[0] || list[0];
+
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>Verifikasi Pembayaran &amp; Akses Paket</h1>
+            <p>Periksa bukti transfer peserta dan aktifkan akses paket dalam satu klik.</p>
+          </div>
+          <span class="pill ${pending.length ? 'pill-warning' : 'pill-success'}">${pending.length} Menunggu Verifikasi</span>
+        </div>
+
+        ${!list.length ? `
+          <div class="empty-state">
+            <div class="empty-ico">✅</div>
+            <h3>Belum Ada Pengajuan Pembayaran</h3>
+            <p>Semua pengajuan akses paket berbayar akan tampil di sini.</p>
+          </div>
+        ` : `
+          <div style="display:flex;gap:8px;overflow-x:auto;margin-bottom:16px;padding-bottom:6px;">
+            ${list.map(a => {
+              const stCls = a.StatusVerifikasi === 'Disetujui' ? 'pill-success' : (a.StatusVerifikasi === 'Ditolak' ? 'pill-danger' : 'pill-warning');
+              const isSel = selected && selected.AksesID === a.AksesID;
+              return `
+                <button class="card" style="min-width:220px;padding:12px;text-align:left;cursor:pointer;border:${isSel ? '2px solid var(--crimson)' : '1px solid var(--border)'}" data-action="select-akses" data-id="${esc(a.AksesID)}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                    <strong style="font-size:13px;">${esc(a.NamaUser)}</strong>
+                    <span class="pill ${stCls}" style="font-size:10.5px;">${esc(a.StatusVerifikasi)}</span>
+                  </div>
+                  <small style="color:var(--text-secondary);">${esc(a.JudulPaket)}</small>
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          ${selected ? `
+            <div class="split-review">
+              <div class="proof-viewer">
+                ${selected.BuktiURL
+                  ? `<img src="${esc(selected.BuktiURL)}" alt="Bukti pembayaran" onerror="this.outerHTML='<a class=\\'btn btn-secondary\\' href=\\'${esc(selected.BuktiURL)}\\' target=\\'_blank\\'>Buka Berkas Bukti di Tab Baru ↗</a>'">`
+                  : '<span style="color:var(--text-secondary);">Tidak ada pratinjau gambar</span>'}
+              </div>
+              <div class="card">
+                <h2 style="font-size:17px;margin-bottom:14px;">Detail Pengajuan #${esc(selected.AksesID)}</h2>
+                <div style="display:grid;gap:10px;font-size:13.5px;margin-bottom:18px;">
+                  <div><small style="color:var(--text-secondary);display:block;">Peserta</small><strong>${esc(selected.NamaUser)} (${esc(selected.EmailUser)})</strong></div>
+                  <div><small style="color:var(--text-secondary);display:block;">Paket Dipilih</small><strong>${esc(selected.JudulPaket)}</strong></div>
+                  <div><small style="color:var(--text-secondary);display:block;">Nominal</small><strong>${fmtRupiah(selected.Nominal)}</strong></div>
+                  <div><small style="color:var(--text-secondary);display:block;">Tanggal Pengajuan</small><span>${esc(fmtDate(selected.TanggalPengajuan))}</span></div>
+                  <div><small style="color:var(--text-secondary);display:block;">Status Saat Ini</small><span class="pill ${selected.StatusVerifikasi === 'Disetujui' ? 'pill-success' : (selected.StatusVerifikasi === 'Ditolak' ? 'pill-danger' : 'pill-warning')}">${esc(selected.StatusVerifikasi)}</span></div>
+                </div>
+                <div class="field">
+                  <label>Catatan Verifikasi (Opsional / Alasan Penolakan)</label>
+                  <input class="input" id="verif-catatan-input" value="${esc(selected.CatatanAdmin || '')}" placeholder="Contoh: Dana terkonfirmasi / Bukti transfer buram">
+                </div>
+                <div style="display:grid;gap:10px;">
+                  <button class="btn btn-success btn-full" data-action="verify-akses" data-id="${esc(selected.AksesID)}" data-status="Disetujui">✓ APPROVE &amp; AKTIFKAN PAKET</button>
+                  <button class="btn btn-danger-outline btn-full" data-action="verify-akses" data-id="${esc(selected.AksesID)}" data-status="Ditolak">✕ REJECT PENGAJUAN</button>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+        `}
+      </div>
+    `;
+  }
+
+  function renderAdminUsers() {
+    const users = STATE.admin.usersList;
+    if (!users) return `<div class="page-body"><div class="empty-state"><p>Memuat direktori peserta...</p></div></div>`;
+    const q = (STATE.admin.userSearch || STATE.searchQuery || '').toLowerCase().trim();
+    const filtered = users.filter(u => !q || String(u.nama).toLowerCase().includes(q) || String(u.email).toLowerCase().includes(q) || String(u.targetSeleksi).toLowerCase().includes(q));
+
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>Direktori Peserta</h1>
+            <p>Kelola akun peserta terdaftar dan status aktivasi akses portal.</p>
+          </div>
+          <button class="btn btn-secondary" data-action="export-users-csv">${ICO.download} Ekspor Excel/CSV</button>
+        </div>
+        <div class="admin-toolbar">
+          <input class="input" style="max-width:340px;min-height:36px;" id="admin-user-search" value="${esc(STATE.admin.userSearch)}" placeholder="Cari nama, email, atau target seleksi...">
+          <span class="pill pill-neutral">${filtered.length} Akun</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Nama</th>
+                <th>Email</th>
+                <th>Target Seleksi</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered.map(u => `
+                <tr>
+                  <td><strong>${esc(u.nama)}</strong><br><small style="color:var(--text-secondary);">${esc(u.instansiAsal || '-')}</small></td>
+                  <td>${esc(u.email)}</td>
+                  <td>${esc(u.targetSeleksi)}</td>
+                  <td><span class="pill ${u.role === 'Admin' ? 'pill-danger' : 'pill-neutral'}">${esc(u.role)}</span></td>
+                  <td><span class="pill ${u.statusAkun === 'Aktif' ? 'pill-success' : 'pill-danger'}">${esc(u.statusAkun)}</span></td>
+                  <td>
+                    ${u.role !== 'Admin' ? `
+                      <button class="btn btn-sm ${u.statusAkun === 'Aktif' ? 'btn-danger-outline' : 'btn-secondary'}" data-action="toggle-user-status" data-id="${esc(u.userId)}" data-next="${u.statusAkun === 'Aktif' ? 'Nonaktif' : 'Aktif'}">
+                        ${u.statusAkun === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
+                    ` : '<small style="color:var(--text-secondary);">Admin Utama</small>'}
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdminPengumuman() {
+    const anns = STATE.boot.pengumuman || [];
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>Kelola Pengumuman Seleksi</h1>
+            <p>Terbitkan informasi jadwal seleksi atau pembaruan bank soal untuk seluruh peserta.</p>
+          </div>
+          <button class="btn btn-primary" data-action="open-ann-modal">+ Buat Pengumuman</button>
+        </div>
+        ${anns.map(a => `
+          <div class="card" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px;">
+            <div>
+              <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
+                <span class="pill pill-danger">${esc(a.Kategori)}</span>
+                <small style="color:var(--text-secondary);">${esc(a.TanggalTerbit)}</small>
+              </div>
+              <h3 style="font-size:16px;margin-bottom:4px;">${esc(a.Judul)}</h3>
+              <p style="margin:0;color:var(--text-secondary);">${esc(a.IsiRingkas)}</p>
+            </div>
+            <button class="btn btn-danger-outline btn-sm" data-action="delete-ann" data-id="${esc(a.PengumumanID)}">Hapus</button>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderAdminSistem() {
+    const cfg = STATE.admin.configData || { rahasia: {}, settings: STATE.boot.settings || {} };
+    const s = cfg.settings || {};
+    const rah = cfg.rahasia || {};
+    const mig = STATE.admin.migrasiRes;
+
+    return `
+      <div class="page-body">
+        <div class="page-head">
+          <div>
+            <h1>Pengaturan, Keamanan &amp; Migrasi Database</h1>
+            <p>Konfigurasi portal publik, kredensial Script Properties tersamar, dan utilitas migrasi spreadsheet.</p>
+          </div>
+        </div>
+
+        <div class="dashboard-split" style="grid-template-columns:1fr 1fr;">
+          <form class="card" id="form-admin-settings">
+            <h2 style="font-size:16px;margin-bottom:14px;">Pengaturan Aplikasi &amp; Pembayaran</h2>
+            <div class="field"><label>Nama Bank Tujuan</label><input class="input" name="NAMA_BANK_REKENING" value="${esc(s.NAMA_BANK_REKENING || '')}"></div>
+            <div class="field"><label>Nomor Rekening</label><input class="input" name="NOMOR_REKENING" value="${esc(s.NOMOR_REKENING || '')}"></div>
+            <div class="field"><label>Atas Nama Rekening</label><input class="input" name="ATAS_NAMA_REKENING" value="${esc(s.ATAS_NAMA_REKENING || '')}"></div>
+            <div class="field"><label>Kontak Admin WhatsApp</label><input class="input" name="KONTAK_ADMIN_WA" value="${esc(s.KONTAK_ADMIN_WA || '')}"></div>
+            <div class="field">
+              <label>Notifikasi Email Otomatis (MailApp)</label>
+              <select class="select" name="EMAIL_NOTIF_AKTIF">
+                <option value="YA" ${s.EMAIL_NOTIF_AKTIF !== 'TIDAK' ? 'selected' : ''}>YA (Aktif)</option>
+                <option value="TIDAK" ${s.EMAIL_NOTIF_AKTIF === 'TIDAK' ? 'selected' : ''}>TIDAK</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" type="submit">Simpan Pengaturan</button>
+          </form>
+
+          <form class="card" id="form-admin-rahasia">
+            <h2 style="font-size:16px;margin-bottom:6px;">Rahasia Script Properties (Kelas A)</h2>
+            <p style="font-size:12.5px;color:var(--text-secondary);margin:0 0 14px;">Nilai tersimpan aman di server dan hanya tampil tersamar. Biarkan kosong jika tidak ingin mengubah; ketik <code>__HAPUS__</code> untuk menghapus.</p>
+            ${['FONNTE_TOKEN', 'GOOGLE_CLIENT_ID', 'WEBHOOK_SECRET'].map(k => {
+              const info = rah[k] || {};
+              return `
+                <div class="field">
+                  <label>${k} ${info.ada ? `<span class="pill pill-success">${esc(info.samar)}</span>` : '<span class="pill pill-neutral">Belum diisi</span>'}</label>
+                  <input class="input" type="password" name="${k}" placeholder="Isi nilai baru atau biarkan kosong...">
+                </div>
+              `;
+            }).join('')}
+            <button class="btn btn-secondary" type="submit">Simpan Rahasia Aman</button>
+          </form>
+        </div>
+
+        <div class="card" style="margin-top:20px;">
+          <h2 style="font-size:17px;margin-bottom:6px;">Utilitas Migrasi &amp; Delta-Sync Database Spreadsheet</h2>
+          <p style="font-size:13px;color:var(--text-secondary);margin:0 0 14px;">Pindahkan atau sinkronkan data dari Spreadsheet LexGo versi lama tanpa menyentuh atau mengubah spreadsheet sumber (berbasis nama header &amp; upsert idempoten).</p>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px;">
+            <input class="input" style="flex:1;min-width:260px;" id="migrasi-source-id" placeholder="Tempel ID atau URL Google Spreadsheet LAMA...">
+            <button class="btn btn-secondary" data-action="run-migrasi" data-mode="scan">🔍 Pindai (Dry-Run)</button>
+            <button class="btn btn-primary" data-action="run-migrasi" data-mode="execute">⚡ Eksekusi Migrasi / Delta Sync</button>
+          </div>
+          ${mig ? `
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Sheet</th><th>Total Sumber</th><th>Ditambah (Insert)</th><th>Diperbarui (Update)</th><th>Dilewati (Skip)</th></tr>
+                </thead>
+                <tbody>
+                  ${Object.keys(mig.summary || {}).map(sh => {
+                    const r = mig.summary[sh];
+                    return `<tr><td><strong>${esc(sh)}</strong></td><td class="mono">${r.sourceTotal ?? '-'}</td><td class="mono">${r.inserted || 0}</td><td class="mono">${r.updated || 0}</td><td class="mono">${r.skipped || 0}</td></tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // MODALS & ACTIONS
+  // ========================================================================
+  function openPaymentModal(paketId) {
+    const p = (STATE.boot.paketList || []).find(x => x.PaketID === paketId);
+    const s = STATE.boot.settings || {};
+    if (!p) return;
+    openModal(`
+      <div class="modal-head">
+        <h3>Buka Akses Paket Tryout</h3>
+        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
+      </div>
+      <div style="background:var(--bg-canvas);padding:14px;border-radius:10px;border:1px solid var(--border);margin-bottom:16px;">
+        <strong style="display:block;font-size:15px;">${esc(p.JudulPaket)}</strong>
+        <div style="font-size:13px;color:var(--text-secondary);margin:4px 0 8px;">Biaya Akses: <strong style="color:var(--crimson-vivid);">${fmtRupiah(p.Harga)}</strong></div>
+        <div style="font-size:12.5px;border-top:1px solid var(--border);padding-top:8px;">
+          Transfer ke: <b>${esc(s.NAMA_BANK_REKENING || 'Bank Mandiri')}</b> — <code>${esc(s.NOMOR_REKENING || '-')}</code><br>
+          a.n. <b>${esc(s.ATAS_NAMA_REKENING || 'LexGo.hukum')}</b>
+        </div>
+      </div>
+      <form id="form-payment-upload" data-paket="${esc(p.PaketID)}">
+        <div class="field">
+          <label>Unggah Bukti Pembayaran (JPG/PNG/PDF, maks 2 MB)</label>
+          <input type="file" id="payment-file-input" accept="image/*,.pdf" required class="input" style="padding:7px;">
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" type="button" data-action="close-modal">Batal</button>
+          <button class="btn btn-primary" type="submit" id="btn-submit-payment">Kirim Bukti Verifikasi</button>
+        </div>
+      </form>
+    `);
+  }
+
+  function openPaketModal(paketId = '') {
+    const existing = (STATE.boot.paketList || []).find(p => p.PaketID === paketId) || {};
+    openModal(`
+      <div class="modal-head">
+        <h3>${paketId ? 'Edit Paket Ujian' : 'Tambah Paket Ujian Baru'}</h3>
+        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
+      </div>
+      <form id="form-save-paket">
+        <input type="hidden" name="PaketID" value="${esc(existing.PaketID || '')}">
+        <div class="field"><label>Judul Paket</label><input class="input" name="JudulPaket" required value="${esc(existing.JudulPaket || '')}"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="field">
+            <label>Kategori Seleksi</label>
+            <select class="select" name="KategoriSeleksi">
+              <option value="Calon Hakim" ${existing.KategoriSeleksi === 'Calon Hakim' ? 'selected' : ''}>Calon Hakim</option>
+              <option value="CPNS Hukum" ${existing.KategoriSeleksi === 'CPNS Hukum' ? 'selected' : ''}>CPNS Hukum</option>
+              <option value="UPA" ${existing.KategoriSeleksi === 'UPA' ? 'selected' : ''}>UPA</option>
+            </select>
+          </div>
+          <div class="field"><label>Durasi (Menit)</label><input class="input" type="number" name="DurasiMenit" value="${esc(existing.DurasiMenit || 90)}"></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+          <div class="field"><label>Passing Grade</label><input class="input" type="number" name="PassingGrade" value="${esc(existing.PassingGrade || 350)}"></div>
+          <div class="field"><label>Harga (0 = Gratis)</label><input class="input" type="number" name="Harga" value="${esc(existing.Harga || 0)}"></div>
+          <div class="field">
+            <label>Status</label>
+            <select class="select" name="StatusAktif">
+              <option value="Aktif" ${existing.StatusAktif !== 'Nonaktif' ? 'selected' : ''}>Aktif</option>
+              <option value="Nonaktif" ${existing.StatusAktif === 'Nonaktif' ? 'selected' : ''}>Nonaktif</option>
+            </select>
+          </div>
+        </div>
+        <div class="field"><label>Deskripsi Ringkas</label><textarea class="textarea" name="Deskripsi">${esc(existing.Deskripsi || '')}</textarea></div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" type="button" data-action="close-modal">Batal</button>
+          <button class="btn btn-primary" type="submit">Simpan Paket</button>
+        </div>
+      </form>
+    `);
+  }
+
+  function openSoalModal(soalId = '') {
+    const pakets = STATE.boot.paketList || [];
+    const s = (STATE.admin.soalList || []).find(x => x.SoalID === soalId) || {};
+    openModal(`
+      <div class="modal-head">
+        <h3>${soalId ? 'Edit Butir Soal CAT' : 'Tambah Soal CAT Baru'}</h3>
+        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
+      </div>
+      <form id="form-save-soal">
+        <input type="hidden" name="SoalID" value="${esc(s.SoalID || '')}">
+        <div style="display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:10px;">
+          <div class="field">
+            <label>Paket Ujian</label>
+            <select class="select" name="PaketID" required>
+              ${pakets.map(p => `<option value="${esc(p.PaketID)}" ${(s.PaketID || STATE.admin.soalFilterPaket) === p.PaketID ? 'selected' : ''}>${esc(p.JudulPaket)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>Sub-Materi Hukum</label><input class="input" name="SubMateri" required value="${esc(s.SubMateri || '')}" placeholder="Hukum Acara Perdata"></div>
+          <div class="field">
+            <label>Kesulitan</label>
+            <select class="select" name="TingkatKesulitan">
+              <option value="Mudah" ${s.TingkatKesulitan === 'Mudah' ? 'selected' : ''}>Mudah</option>
+              <option value="Sedang" ${(!s.TingkatKesulitan || s.TingkatKesulitan === 'Sedang') ? 'selected' : ''}>Sedang</option>
+              <option value="Sulit" ${s.TingkatKesulitan === 'Sulit' ? 'selected' : ''}>Sulit</option>
+            </select>
+          </div>
+        </div>
+        <div class="field"><label>Teks Pertanyaan / Kasus Hukum</label><textarea class="textarea" name="Pertanyaan" required>${esc(s.Pertanyaan || '')}</textarea></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="field"><label>Opsi A</label><input class="input" name="OpsiA" required value="${esc(s.OpsiA || '')}"></div>
+          <div class="field"><label>Opsi B</label><input class="input" name="OpsiB" required value="${esc(s.OpsiB || '')}"></div>
+          <div class="field"><label>Opsi C</label><input class="input" name="OpsiC" required value="${esc(s.OpsiC || '')}"></div>
+          <div class="field"><label>Opsi D</label><input class="input" name="OpsiD" required value="${esc(s.OpsiD || '')}"></div>
+          <div class="field"><label>Opsi E</label><input class="input" name="OpsiE" value="${esc(s.OpsiE || '')}"></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div class="field">
+              <label>Kunci Benar</label>
+              <select class="select" name="KunciJawaban">
+                ${['A', 'B', 'C', 'D', 'E'].map(k => `<option value="${k}" ${s.KunciJawaban === k ? 'selected' : ''}>${k}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field"><label>Bobot Nilai</label><input class="input" type="number" name="BobotNilai" value="${esc(s.BobotNilai || 10)}"></div>
+          </div>
+        </div>
+        <div class="field"><label>Pembahasan Praktisi</label><textarea class="textarea" name="Pembahasan">${esc(s.Pembahasan || '')}</textarea></div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" type="button" data-action="close-modal">Batal</button>
+          <button class="btn btn-primary" type="submit">Simpan Soal</button>
+        </div>
+      </form>
+    `, true);
+  }
+
+  function openBulkImportModal() {
+    const pakets = STATE.boot.paketList || [];
+    openModal(`
+      <div class="modal-head">
+        <h3>Impor Soal Massal (Format Pipe <code>|</code>)</h3>
+        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
+      </div>
+      <form id="form-bulk-soal">
+        <div class="field">
+          <label>Paket Tujuan</label>
+          <select class="select" name="PaketID" required>
+            ${pakets.map(p => `<option value="${esc(p.PaketID)}">${esc(p.JudulPaket)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label>Tempel Baris Soal (1 soal per baris)</label>
+          <small class="field-hint">Format: <code>SubMateri | Pertanyaan | OpsiA | OpsiB | OpsiC | OpsiD | OpsiE | Kunci(A-E) | Bobot | Kesulitan | Pembahasan</code></small>
+          <textarea class="textarea" name="rawText" style="min-height:180px;font-family:var(--font-mono);font-size:12px;" required placeholder="Hukum Acara Perdata | Apa yang dimaksud putusan verstek? | Putusan sela | Putusan tanpa hadirnya tergugat | Putusan gugur | Banding | Kasasi | B | 10 | Mudah | Pasal 125 HIR mengatur putusan verstek."></textarea>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" type="button" data-action="close-modal">Batal</button>
+          <button class="btn btn-primary" type="submit">Impor Sekarang</button>
+        </div>
+      </form>
+    `, true);
+  }
+
+  function openAnnModal() {
+    openModal(`
+      <div class="modal-head">
+        <h3>Buat Pengumuman Baru</h3>
+        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
+      </div>
+      <form id="form-save-ann">
+        <div class="field"><label>Judul Pengumuman</label><input class="input" name="Judul" required></div>
+        <div class="field">
+          <label>Kategori</label>
+          <select class="select" name="Kategori">
+            <option value="Semua">Semua</option>
+            <option value="Calon Hakim">Calon Hakim</option>
+            <option value="CPNS Hukum">CPNS Hukum</option>
+            <option value="UPA">UPA</option>
+          </select>
+        </div>
+        <div class="field"><label>Isi Ringkas</label><textarea class="textarea" name="IsiRingkas" required></textarea></div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" type="button" data-action="close-modal">Batal</button>
+          <button class="btn btn-primary" type="submit">Terbitkan Pengumuman</button>
+        </div>
+      </form>
+    `);
+  }
+
+  // ========================================================================
+  // EKSPOR CSV / EXCEL & CETAK RAPOR PDF
+  // ========================================================================
+  function downloadCSV(filename, headers, rows) {
+    const csvEscape = v => '"' + String(v === undefined || v === null ? '' : v).replace(/"/g, '""') + '"';
+    const lines = [headers.map(csvEscape).join(',')].concat(rows.map(r => r.map(csvEscape).join(',')));
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function printRaporPDF(title, htmlBody) {
+    const pr = document.getElementById('print-rapor');
+    const u = (STATE.boot && STATE.boot.user) || {};
+    pr.innerHTML = `
+      <div style="border-bottom:3px solid #991B1B;padding-bottom:12px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <h1 style="margin:0;color:#991B1B;font-size:22px;">⚖️ LexGo.hukum — Rapor Evaluasi CAT</h1>
+          <div style="font-size:12px;color:#555;">${esc(title)}</div>
+        </div>
+        <div style="text-align:right;font-size:12px;">
+          <b>${esc(u.nama || '')}</b><br>${esc(u.email || '')}<br>Target: ${esc(u.targetSeleksi || '')}
+        </div>
+      </div>
+      ${htmlBody}
+      <div style="margin-top:28px;font-size:11px;color:#666;border-top:1px solid #ddd;padding-top:8px;">
+        Dicetak otomatis dari portal LexGo.hukum pada ${new Date().toLocaleString('id-ID')}
+      </div>
+    `;
+    window.print();
+  }
+
+  // ========================================================================
+  // EXAM LIFECYCLE HANDLERS
+  // ========================================================================
+  async function startExam(paketId) {
+    const savedRaw = localStorage.getItem(LS_EXAM_PREFIX + paketId);
+    toast('Menyiapkan lembar soal CAT...', 'info');
+    const res = await api('startExam', { paketId });
+    if (!res.success) {
+      toast(res.message || 'Gagal memulai ujian.', 'error');
+      return;
+    }
+
+    const d = res.data;
+    let saved = null;
+    if (savedRaw) {
+      try {
+        const parsed = JSON.parse(savedRaw);
+        if (parsed.endTimeMs && parsed.endTimeMs > Date.now()) saved = parsed;
+      } catch (_) {}
+    }
+
+    STATE.exam = {
+      sesiId: saved ? saved.sesiId : d.sesiId,
+      paket: d.paket,
+      questions: d.questions,
+      currentIdx: saved ? Math.min(saved.currentIdx || 0, d.questions.length - 1) : 0,
+      answers: saved ? (saved.answers || {}) : {},
+      flags: saved ? (saved.flags || {}) : {},
+      endTimeMs: saved ? saved.endTimeMs : (Date.now() + Number(d.paket.DurasiMenit || 90) * 60000),
+      waktuMulai: saved ? saved.waktuMulai : d.serverStartTs
+    };
+    saveExamToLS();
+    STATE.route = 'cat';
+    render();
+    startExamTimer();
+  }
+
+  async function submitExamNow(isAuto = false) {
+    if (!STATE.exam) return;
+    const ex = STATE.exam;
+    stopExamTimer();
+    const totalMs = Number(ex.paket.DurasiMenit || 90) * 60000;
+    const elapsedSec = Math.max(1, Math.round((totalMs - Math.max(0, ex.endTimeMs - Date.now())) / 1000));
+
+    if (!isAuto) toast('Mengoreksi jawaban & menyusun pembahasan...', 'info');
+    const res = await api('submitExam', {
+      sesiId: ex.sesiId,
+      paketId: ex.paket.PaketID,
+      answers: ex.answers,
+      flags: ex.flags,
+      durasiDetik: elapsedSec,
+      waktuMulai: ex.waktuMulai
+    });
+
+    if (!res.success) {
+      toast(res.message || 'Gagal mengirim jawaban.', 'error');
+      return;
+    }
+
+    clearExamFromLS(ex.paket.PaketID);
+    STATE.exam = null;
+    STATE.review = res.data;
+    STATE.reviewFilter = 'semua';
+    STATE.reviewSearch = '';
+    STATE.route = 'review';
+    render();
+    toast('Simulasi selesai! Pembahasan praktisi sudah terbuka.', 'success');
+    refreshBoot(true);
+  }
+
+  async function openReview(sesiId) {
+    toast('Memuat pembahasan soal...', 'info');
+    const res = await api('getReview', { sesiId });
+    if (!res.success) {
+      toast(res.message || 'Gagal membuka pembahasan.', 'error');
+      return;
+    }
+    STATE.review = res.data;
+    STATE.reviewFilter = 'semua';
+    STATE.reviewSearch = '';
+    go('review');
+  }
+
+  // ========================================================================
+  // PREFETCH ADMIN DATA ON NAV
+  // ========================================================================
+  async function loadRouteData(route) {
+    if (route === 'pengumuman' && STATE.annTab === 'leaderboard') {
+      const res = await api('getLeaderboard', { paketId: STATE.lbPaketId });
+      if (res.success) { STATE.lbData = res.data; render(); }
+    } else if (route === 'admin-overview') {
+      const res = await api('adminOverview');
+      if (res.success) { STATE.admin.overview = res.data; render(); }
+    } else if (route === 'admin-soal') {
+      const res = await api('listSoal', {});
+      if (res.success) { STATE.admin.soalList = res.data; render(); }
+    } else if (route === 'admin-verif') {
+      const res = await api('listAkses');
+      if (res.success) { STATE.admin.aksesList = res.data; render(); }
+    } else if (route === 'admin-users') {
+      const res = await api('listUsers');
+      if (res.success) { STATE.admin.usersList = res.data; render(); }
+    } else if (route === 'admin-sistem') {
+      const res = await api('getAdminConfig');
+      if (res.success) { STATE.admin.configData = res.data; render(); }
+    }
+  }
+
+  // ========================================================================
+  // EVENT BINDINGS
+  // ========================================================================
+  function bindEvents() {
+    document.querySelectorAll('[data-action]').forEach(el => {
+      el.onclick = async function (e) {
+        const act = el.getAttribute('data-action');
+        if (act === 'go') {
+          go(el.getAttribute('data-route'));
+        } else if (act === 'go-darurat') {
+          e.preventDefault();
+          window.location.hash = '#darurat';
+          go('login');
+        } else if (act === 'nav') {
+          const r = el.getAttribute('data-route');
+          go(r);
+          loadRouteData(r);
+        } else if (act === 'logout') {
+          logout();
+        } else if (act === 'toggle-mobile-menu') {
+          STATE.mobileMenuOpen = !STATE.mobileMenuOpen;
+          render();
+        } else if (act === 'close-modal') {
+          closeModal();
+        } else if (act === 'toggle-history-all') {
+          STATE.historyShowAll = !STATE.historyShowAll;
+          render();
+        } else if (act === 'filter-paket-cat') {
+          STATE.paketFilterCat = el.getAttribute('data-cat');
+          render();
+        } else if (act === 'start-exam') {
+          startExam(el.getAttribute('data-paket'));
+        } else if (act === 'open-review') {
+          openReview(el.getAttribute('data-sesi'));
+        } else if (act === 'open-payment-modal') {
+          openPaymentModal(el.getAttribute('data-paket'));
+        } else if (act === 'cat-jump') {
+          STATE.exam.currentIdx = Number(el.getAttribute('data-idx'));
+          saveExamToLS();
+          render();
+        } else if (act === 'cat-prev') {
+          if (STATE.exam.currentIdx > 0) { STATE.exam.currentIdx--; saveExamToLS(); render(); }
+        } else if (act === 'cat-next') {
+          if (STATE.exam.currentIdx < STATE.exam.questions.length - 1) { STATE.exam.currentIdx++; saveExamToLS(); render(); }
+        } else if (act === 'cat-select') {
+          const sid = el.getAttribute('data-soal');
+          const opt = el.getAttribute('data-opt');
+          STATE.exam.answers[sid] = opt;
+          saveExamToLS();
+          render();
+        } else if (act === 'cat-flag') {
+          const sid = el.getAttribute('data-soal');
+          STATE.exam.flags[sid] = !STATE.exam.flags[sid];
+          saveExamToLS();
+          render();
+        } else if (act === 'cat-confirm-submit') {
+          const total = STATE.exam.questions.length;
+          const ansCount = STATE.exam.questions.filter(q => !!STATE.exam.answers[q.SoalID]).length;
+          openModal(`
+            <div class="modal-head"><h3>Akhiri Simulasi CAT?</h3><button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button></div>
+            <p style="margin:0 0 10px;">Anda telah menjawab <b>${ansCount} dari ${total}</b> soal.</p>
+            <p style="margin:0;font-size:13px;color:var(--text-secondary);">Setelah dikumpulkan, skor akan dihitung otomatis dan pembahasan praktisi langsung terbuka.</p>
+            <div class="modal-foot">
+              <button class="btn btn-secondary" data-action="close-modal">Kembali ke Soal</button>
+              <button class="btn btn-primary" id="btn-final-submit-exam">Ya, Kumpulkan Jawaban</button>
+            </div>
+          `);
+          bindEvents();
+          const btnF = document.getElementById('btn-final-submit-exam');
+          if (btnF) btnF.onclick = () => { closeModal(); submitExamNow(false); };
+        } else if (act === 'rev-filter') {
+          STATE.reviewFilter = el.getAttribute('data-val');
+          render();
+        } else if (act === 'ann-tab') {
+          STATE.annTab = el.getAttribute('data-tab');
+          render();
+          if (STATE.annTab === 'leaderboard') loadRouteData('pengumuman');
+        } else if (act === 'ann-cat') {
+          STATE.annFilterCat = el.getAttribute('data-cat');
+          render();
+        } else if (act === 'load-lb') {
+          STATE.lbData = null;
+          render();
+          loadRouteData('pengumuman');
+        } else if (act === 'export-history-csv') {
+          const rows = (STATE.boot.riwayat || []).map(r => [r.SesiID, r.JudulPaket, r.KategoriSeleksi, r.WaktuSelesai, r.SkorTotal, r.PersentaseBenar + '%', r.StatusLulus]);
+          downloadCSV('riwayat_cat_lexgo.csv', ['SesiID', 'Paket Ujian', 'Kategori', 'Waktu Selesai', 'Skor', 'Akurasi', 'Status'], rows);
+        } else if (act === 'print-dashboard-pdf') {
+          const rowsHtml = (STATE.boot.riwayat || []).slice(0, 15).map(r => `<tr><td style="padding:6px;border:1px solid #ddd">${esc(r.JudulPaket)}</td><td style="padding:6px;border:1px solid #ddd">${esc(fmtDate(r.WaktuSelesai))}</td><td style="padding:6px;border:1px solid #ddd">${r.SkorTotal}</td><td style="padding:6px;border:1px solid #ddd">${esc(r.StatusLulus)}</td></tr>`).join('');
+          printRaporPDF('Rekap Riwayat Simulasi CAT Peserta', `<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr><th style="padding:6px;border:1px solid #ddd;text-align:left;">Paket</th><th style="padding:6px;border:1px solid #ddd;text-align:left;">Tanggal</th><th style="padding:6px;border:1px solid #ddd;text-align:left;">Skor</th><th style="padding:6px;border:1px solid #ddd;text-align:left;">Status</th></tr></thead><tbody>${rowsHtml}</tbody></table>`);
+        } else if (act === 'export-review-csv') {
+          const items = (STATE.review && STATE.review.reviewItems) || [];
+          downloadCSV('pembahasan_cat_lexgo.csv', ['No', 'SubMateri', 'Pertanyaan', 'Jawaban Peserta', 'Kunci', 'Status', 'Pembahasan'], items.map(i => [i.no, i.SubMateri, i.Pertanyaan, i.userAnswer, i.kunciJawaban, i.status, i.pembahasan]));
+        } else if (act === 'print-review-pdf') {
+          const s = STATE.review.summary;
+          const subRows = Object.keys(s.SkorPerSubMateri || {}).map(k => {
+            const it = s.SkorPerSubMateri[k];
+            return `<tr><td style="padding:6px;border:1px solid #ddd">${esc(k)}</td><td style="padding:6px;border:1px solid #ddd">${it.benar}/${it.total}</td><td style="padding:6px;border:1px solid #ddd">${it.persen}%</td></tr>`;
+          }).join('');
+          printRaporPDF(s.JudulPaket, `<p><b>Skor Total:</b> ${s.SkorTotal} / ${s.SkorMaksimal} (Passing Grade: ${s.PassingGrade}) — <b>${esc(s.StatusLulus)}</b></p><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr><th style="padding:6px;border:1px solid #ddd;text-align:left;">Sub-Materi</th><th style="padding:6px;border:1px solid #ddd;text-align:left;">Benar</th><th style="padding:6px;border:1px solid #ddd;text-align:left;">Akurasi</th></tr></thead><tbody>${subRows}</tbody></table>`);
+        } else if (act === 'reload-admin-ov') {
+          STATE.admin.overview = null; render(); loadRouteData('admin-overview');
+        } else if (act === 'open-paket-modal') {
+          openPaketModal(); bindEvents();
+        } else if (act === 'edit-paket') {
+          openPaketModal(el.getAttribute('data-paket')); bindEvents();
+        } else if (act === 'open-soal-modal') {
+          openSoalModal(); bindEvents();
+        } else if (act === 'edit-soal') {
+          openSoalModal(el.getAttribute('data-soal')); bindEvents();
+        } else if (act === 'open-bulk-modal') {
+          openBulkImportModal(); bindEvents();
+        } else if (act === 'delete-soal') {
+          if (!confirm('Hapus butir soal ini secara permanen?')) return;
+          const res = await api('deleteSoal', { soalId: el.getAttribute('data-soal'), paketId: el.getAttribute('data-paket') });
+          if (res.success) { toast('Soal dihapus.', 'success'); loadRouteData('admin-soal'); refreshBoot(true); }
+          else toast(res.message, 'error');
+        } else if (act === 'soal-page') {
+          STATE.admin.soalPage = Number(el.getAttribute('data-page')); render();
+        } else if (act === 'export-soal-csv') {
+          const rows = (STATE.admin.soalList || []).map(s => [s.SoalID, s.PaketID, s.SubMateri, s.Pertanyaan, s.OpsiA, s.OpsiB, s.OpsiC, s.OpsiD, s.OpsiE, s.KunciJawaban, s.BobotNilai, s.TingkatKesulitan, s.Pembahasan]);
+          downloadCSV('bank_soal_lexgo.csv', ['SoalID', 'PaketID', 'SubMateri', 'Pertanyaan', 'OpsiA', 'OpsiB', 'OpsiC', 'OpsiD', 'OpsiE', 'Kunci', 'Bobot', 'Kesulitan', 'Pembahasan'], rows);
+        } else if (act === 'select-akses') {
+          STATE.admin.selectedAksesId = el.getAttribute('data-id'); render();
+        } else if (act === 'verify-akses') {
+          const catEl = document.getElementById('verif-catatan-input');
+          const res = await api('verifyAkses', {
+            aksesId: el.getAttribute('data-id'),
+            status: el.getAttribute('data-status'),
+            catatan: catEl ? catEl.value : ''
+          });
+          if (res.success) { toast('Status verifikasi diperbarui!', 'success'); loadRouteData('admin-verif'); }
+          else toast(res.message, 'error');
+        } else if (act === 'export-users-csv') {
+          const rows = (STATE.admin.usersList || []).map(u => [u.userId, u.nama, u.email, u.targetSeleksi, u.instansiAsal, u.role, u.statusAkun, u.tanggalDaftar]);
+          downloadCSV('peserta_lexgo.csv', ['UserID', 'Nama', 'Email', 'TargetSeleksi', 'Instansi', 'Role', 'Status', 'TanggalDaftar'], rows);
+        } else if (act === 'toggle-user-status') {
+          const res = await api('toggleUserStatus', { userId: el.getAttribute('data-id'), statusAkun: el.getAttribute('data-next') });
+          if (res.success) { toast('Status akun diperbarui.', 'success'); loadRouteData('admin-users'); }
+          else toast(res.message, 'error');
+        } else if (act === 'open-ann-modal') {
+          openAnnModal(); bindEvents();
+        } else if (act === 'delete-ann') {
+          if (!confirm('Hapus pengumuman ini?')) return;
+          const res = await api('deletePengumuman', { pengumumanId: el.getAttribute('data-id') });
+          if (res.success) { toast('Pengumuman dihapus.', 'success'); refreshBoot(true); }
+          else toast(res.message, 'error');
+        } else if (act === 'run-migrasi') {
+          const srcEl = document.getElementById('migrasi-source-id');
+          const mode = el.getAttribute('data-mode');
+          if (!srcEl || !srcEl.value.trim()) { toast('Masukkan ID/URL Spreadsheet sumber terlebih dahulu.', 'warning'); return; }
+          if (mode === 'execute' && !confirm('Jalankan migrasi / delta-sync ke database aktif sekarang?')) return;
+          toast(mode === 'scan' ? 'Memindai spreadsheet sumber...' : 'Menjalankan migrasi data...', 'info');
+          const res = await api('migrasi', { sourceId: srcEl.value.trim(), mode });
+          if (res.success) {
+            STATE.admin.migrasiRes = res.data;
+            render();
+            toast(mode === 'scan' ? 'Pemindaian selesai!' : 'Migrasi selesai!', 'success');
+            if (mode === 'execute') refreshBoot(true);
+          } else {
+            toast(res.message, 'error');
+          }
+        }
+      };
+    });
+
+    // Inputs & Filters
+    const gs = document.getElementById('global-search-input');
+    if (gs) gs.oninput = (e) => { STATE.searchQuery = e.target.value; render(); };
+
+    const dcf = document.getElementById('dash-cat-filter');
+    if (dcf) dcf.onchange = (e) => { STATE.chartFilterCat = e.target.value; render(); };
+
+    const rsi = document.getElementById('rev-search-input');
+    if (rsi) rsi.oninput = (e) => { STATE.reviewSearch = e.target.value; render(); };
+
+    const lps = document.getElementById('lb-paket-select');
+    if (lps) lps.onchange = (e) => { STATE.lbPaketId = e.target.value; STATE.lbData = null; render(); loadRouteData('pengumuman'); };
+
+    const ass = document.getElementById('admin-soal-search');
+    if (ass) ass.oninput = (e) => { STATE.admin.soalSearch = e.target.value; STATE.admin.soalPage = 1; render(); };
+    const afp = document.getElementById('admin-filter-paket');
+    if (afp) afp.onchange = (e) => { STATE.admin.soalFilterPaket = e.target.value; STATE.admin.soalPage = 1; render(); };
+    const afs = document.getElementById('admin-filter-sub');
+    if (afs) afs.onchange = (e) => { STATE.admin.soalFilterSub = e.target.value; STATE.admin.soalPage = 1; render(); };
+    const afd = document.getElementById('admin-filter-diff');
+    if (afd) afd.onchange = (e) => { STATE.admin.soalFilterDiff = e.target.value; STATE.admin.soalPage = 1; render(); };
+    const aus = document.getElementById('admin-user-search');
+    if (aus) aus.oninput = (e) => { STATE.admin.userSearch = e.target.value; render(); };
+
+    // Forms
+    const fLogin = document.getElementById('form-login');
+    if (fLogin) fLogin.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fLogin));
+      const btn = document.getElementById('btn-auth-submit');
+      btn.disabled = true; btn.textContent = 'Memverifikasi...';
+      const res = await api('login', fd);
+      btn.disabled = false; btn.textContent = 'Masuk ke Portal';
+      if (!res.success) { toast(res.message, 'error'); return; }
+      STATE.token = res.data.token;
+      localStorage.setItem(LS_TOKEN, STATE.token);
+      if (window.location.hash === '#darurat') history.replaceState(null, '', ' ');
+      STATE.route = res.data.user.role === 'Admin' ? 'admin-overview' : 'dashboard';
+      await refreshBoot(false);
+      if (STATE.route === 'admin-overview') loadRouteData('admin-overview');
+      toast('Selamat datang, ' + res.data.user.nama + '!', 'success');
+    };
+
+    const fReg = document.getElementById('form-register');
+    if (fReg) fReg.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fReg));
+      const btn = document.getElementById('btn-auth-submit');
+      btn.disabled = true; btn.textContent = 'Mendaftarkan...';
+      const res = await api('register', fd);
+      btn.disabled = false; btn.textContent = 'Buat Akun & Masuk';
+      if (!res.success) { toast(res.message, 'error'); return; }
+      STATE.token = res.data.token;
+      localStorage.setItem(LS_TOKEN, STATE.token);
+      STATE.route = 'dashboard';
+      await refreshBoot(false);
+      toast('Pendaftaran berhasil! Selamat berlatih.', 'success');
+    };
+
+    const fProf = document.getElementById('form-profile');
+    if (fProf) fProf.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fProf));
+      const res = await api('updateProfile', fd);
+      if (res.success) { toast('Biodata diperbarui.', 'success'); refreshBoot(true); }
+      else toast(res.message, 'error');
+    };
+
+    const fPass = document.getElementById('form-password');
+    if (fPass) fPass.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fPass));
+      const res = await api('changePassword', fd);
+      if (res.success) { toast('Kata sandi berhasil diperbarui.', 'success'); fPass.reset(); }
+      else toast(res.message, 'error');
+    };
+
+    const fPay = document.getElementById('form-payment-upload');
+    if (fPay) fPay.onsubmit = async (e) => {
+      e.preventDefault();
+      const fileInp = document.getElementById('payment-file-input');
+      const file = fileInp && fileInp.files[0];
+      if (!file) return;
+      if (file.size > 2 * 1024 * 1024) { toast('Ukuran berkas maksimal 2 MB.', 'error'); return; }
+      const btn = document.getElementById('btn-submit-payment');
+      btn.disabled = true; btn.textContent = 'Mengunggah...';
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const res = await api('submitPayment', {
+          paketId: fPay.getAttribute('data-paket'),
+          fileBase64: reader.result,
+          fileName: file.name,
+          mimeType: file.type
+        });
+        btn.disabled = false; btn.textContent = 'Kirim Bukti Verifikasi';
+        if (res.success) {
+          closeModal();
+          toast(res.data.message || 'Bukti terkirim!', 'success');
+          refreshBoot(true);
+        } else {
+          toast(res.message, 'error');
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+
+    const fPkt = document.getElementById('form-save-paket');
+    if (fPkt) fPkt.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fPkt));
+      fd.IsBerbayar = Number(fd.Harga || 0) > 0;
+      const res = await api('savePaket', fd);
+      if (res.success) { closeModal(); toast('Paket tersimpan.', 'success'); refreshBoot(true); }
+      else toast(res.message, 'error');
+    };
+
+    const fSoal = document.getElementById('form-save-soal');
+    if (fSoal) fSoal.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fSoal));
+      const res = await api('saveSoal', fd);
+      if (res.success) { closeModal(); toast('Butir soal tersimpan.', 'success'); loadRouteData('admin-soal'); refreshBoot(true); }
+      else toast(res.message, 'error');
+    };
+
+    const fBulk = document.getElementById('form-bulk-soal');
+    if (fBulk) fBulk.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fBulk));
+      const lines = String(fd.rawText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const items = lines.map(l => {
+        const p = l.split('|').map(x => x.trim());
+        return {
+          SubMateri: p[0] || 'Umum',
+          Pertanyaan: p[1] || '',
+          OpsiA: p[2] || '',
+          OpsiB: p[3] || '',
+          OpsiC: p[4] || '',
+          OpsiD: p[5] || '',
+          OpsiE: p[6] || '',
+          KunciJawaban: (p[7] || 'A').toUpperCase(),
+          BobotNilai: Number(p[8] || 10),
+          TingkatKesulitan: p[9] || 'Sedang',
+          Pembahasan: p[10] || ''
+        };
+      }).filter(x => x.Pertanyaan);
+      const res = await api('bulkImportSoal', { paketId: fd.PaketID, items });
+      if (res.success) { closeModal(); toast(`Berhasil impor ${res.data.imported} soal!`, 'success'); loadRouteData('admin-soal'); refreshBoot(true); }
+      else toast(res.message, 'error');
+    };
+
+    const fAnn = document.getElementById('form-save-ann');
+    if (fAnn) fAnn.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fAnn));
+      const res = await api('savePengumuman', fd);
+      if (res.success) { closeModal(); toast('Pengumuman diterbitkan.', 'success'); refreshBoot(true); }
+      else toast(res.message, 'error');
+    };
+
+    const fSet = document.getElementById('form-admin-settings');
+    if (fSet) fSet.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fSet));
+      const res = await api('simpanPengaturan', { items: fd });
+      if (res.success) { toast('Pengaturan tersimpan.', 'success'); refreshBoot(true); }
+      else toast(res.message, 'error');
+    };
+
+    const fRah = document.getElementById('form-admin-rahasia');
+    if (fRah) fRah.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(fRah));
+      const res = await api('simpanRahasia', { items: fd });
+      if (res.success) { toast('Rahasia tersimpan aman di Script Properties.', 'success'); loadRouteData('admin-sistem'); }
+      else toast(res.message, 'error');
+    };
+  }
+
+  // ========================================================================
+  // BOOTSTRAP AWAL (SWR: TAMPIL INSTAN DARI CACHE, REFRESH DIAM-DIAM)
+  // ========================================================================
+  async function init() {
+    if (window.location.hash === '#darurat' && !STATE.token) {
+      STATE.route = 'login';
+    }
+
+    if (STATE.token) {
+      try {
+        const cachedBoot = localStorage.getItem(LS_BOOT);
+        if (cachedBoot) {
+          STATE.boot = JSON.parse(cachedBoot);
+          STATE.route = STATE.boot.user && STATE.boot.user.role === 'Admin' ? 'admin-overview' : 'dashboard';
+        }
+      } catch (_) {}
+      render();
+      await refreshBoot(!!STATE.boot);
+      if (STATE.boot && STATE.boot.user && STATE.boot.user.role === 'Admin' && STATE.route === 'admin-overview') {
+        loadRouteData('admin-overview');
+      }
+    } else {
+      render();
+      if (IS_CONFIGURED) {
+        const res = await api('publicLanding', {}, { silent: true });
+        if (res.success && res.data) {
+          STATE.publicData = res.data;
+          render();
+        }
+      }
+    }
+  }
+
+  init();
+})();
