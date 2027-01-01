@@ -114,6 +114,13 @@
     const root = document.getElementById('modal-root');
     root.innerHTML = `<div class="modal-box ${wide ? 'wide' : ''}">${html}</div>`;
     root.classList.remove('hidden');
+    // Hubungkan label dengan inputnya
+    root.querySelectorAll('.field').forEach((f, i) => {
+      const label = f.querySelector('label'), inp = f.querySelector('input, select, textarea');
+      if (!label || !inp) return;
+      if (!inp.id) inp.id = 'modal-f' + i;
+      label.htmlFor = inp.id;
+    });
     root.onclick = function (e) {
       if (e.target === root) closeModal();
     };
@@ -193,10 +200,12 @@
     const res = await api('boot', {}, { silent, force: true });
     if (res.success && res.data) {
       STATE.boot = res.data;
+      STATE.bootFailed = false;
       try { localStorage.setItem(LS_BOOT, JSON.stringify(res.data)); } catch (_) {}
       render();
-    } else if (!silent && res.message) {
-      toast(res.message, 'error');
+    } else {
+      if (!silent && res.message) toast(res.message, 'error');
+      if (!STATE.boot && STATE.token) { STATE.bootFailed = true; render(); }
     }
   }
 
@@ -210,6 +219,7 @@
     STATE.route = 'landing';
     render();
     if (!silent) toast('Anda telah keluar dari portal.', 'info');
+    loadPublicData();
   }
 
   function go(route) {
@@ -247,6 +257,7 @@
 
   // Ikon Lucide (lucide.dev, lisensi ISC) untuk tampilan baru
   const LUC = {
+    eye: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" /></svg>',
     left: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>',
     flag: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" /> <line x1="4" x2="4" y1="22" y2="15" /></svg>',
     grid: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M3 12h18" /> <path d="M12 3v18" /></svg>',
@@ -334,7 +345,10 @@
     }
 
     if (!STATE.boot) {
-      app.innerHTML = `<div class="boot-splash"><div class="splash-card"><div class="brand-badge">${ICO.scales}</div><h2>LexGo.hukum</h2><p>Menyiapkan ruang belajar Anda...</p></div></div>`;
+      app.innerHTML = `<div class="boot-splash"><div class="splash-card"><div class="brand-badge">${ICO.scales}</div><h2>LexGo.hukum</h2>${STATE.bootFailed
+        ? '<p>Data gagal dimuat. Periksa koneksi internet Anda, lalu coba lagi.</p><div class="ax-row" style="justify-content:center"><button class="btn btn-primary" data-action="retry-boot">Coba Lagi</button><button class="btn btn-secondary" data-action="logout">Keluar</button></div>'
+        : '<p>Menyiapkan ruang belajar Anda...</p>'}</div></div>`;
+      bindEvents();
       return;
     }
 
@@ -345,6 +359,9 @@
 
     if (STATE.route === 'cat' && STATE.exam) {
       app.innerHTML = renderCatView(); // layar penuh tanpa sidebar
+      // Gulir panel nomor ke soal yang sedang dikerjakan
+      const nums = document.querySelector('.ex-nums'), cur = nums && nums.querySelector('[aria-current]');
+      if (cur) nums.scrollTop = cur.offsetTop - nums.clientHeight / 2;
     } else if (isAdminRoute) {
       app.innerHTML = renderShell(renderAdminView(), true, false);
     } else {
@@ -358,162 +375,74 @@
   // ========================================================================
   function renderLandingPage() {
     const pub = STATE.publicData || {};
-    const totalSoal = pub.totalSoal ? (pub.totalSoal + '+') : '1.240+';
     const pakets = pub.paketPreview || [];
+    const totalSoal = Number(pub.totalSoal) || 0; // hanya tampil bila server mengirim angkanya
+    const program = [
+      ['Calon Hakim', 'Calon Hakim', LUC.scale, 'Hukum acara perdata dan pidana, kelembagaan MA, dan kode etik KEPPH.'],
+      ['CPNS Hukum', 'CPNS Hukum', LUC.library, 'Persiapan analis perkara peradilan Mahkamah Agung, Kejaksaan, serta kementerian dan lembaga terkait.'],
+      ['UPA', 'Ujian Profesi Advokat (UPA)', LUC.exam, 'Hukum acara perdata dan pidana, PTUN, surat kuasa khusus, dan kode etik advokat.']
+    ];
+    const unggul = [
+      [LUC.clock, 'Waktu seperti ujian resmi', 'Kerjakan soal dengan batas waktu. Jawaban tersimpan otomatis.'],
+      [LUC.scale, 'Pembahasan praktisi hukum', 'Analisis pasal, doktrin, dan yurisprudensi untuk setiap soal.'],
+      [LUC.target, 'Rapor evaluasi', 'Lihat skor, passing grade, akurasi per sub-materi, dan rapor PDF.']
+    ];
 
     return `
-      <div class="landing-shell">
-        <header class="landing-nav">
-          <div class="landing-nav-inner">
-            <a href="#top" class="brand-lockup">
-              <span class="brand-icon-box">${ICO.scales}</span>
-              <span>LexGo.hukum</span>
-            </a>
-            <nav class="landing-links">
-              <a href="#top" class="active">Beranda</a>
-              <a href="#program-seleksi">Program Seleksi</a>
-              <a href="#keunggulan">Keunggulan</a>
-              <a href="#paket-preview">Paket Try Out</a>
-            </nav>
-            <div class="landing-actions">
-              <button class="btn btn-secondary" data-action="go" data-route="login">Masuk</button>
-              <button class="btn btn-primary" data-action="go" data-route="register">Daftar Peserta</button>
-            </div>
+      <div class="ld" id="top">
+        <header class="ld-top"><div class="ld-in">
+          <a href="#top" class="ld-brand"><span class="brand-icon-box">${ICO.scales}</span>LexGo.hukum</a>
+          <nav class="ld-links" aria-label="Bagian halaman">
+            <a href="#program-seleksi">Program Seleksi</a><a href="#keunggulan">Keunggulan</a>${pakets.length ? '<a href="#paket-preview">Paket Try Out</a>' : ''}
+          </nav>
+          <div class="ld-acts">
+            <button class="btn btn-secondary" data-action="go" data-route="login">Masuk</button>
+            <button class="btn btn-primary ld-hide" data-action="go" data-route="register">Daftar Peserta</button>
           </div>
-        </header>
+        </div></header>
 
-        <main class="landing-main" id="top">
-          ${!IS_CONFIGURED ? `<div style="background:#FEF9C3;border:1px solid #F59E0B;color:#854D0E;padding:10px 16px;border-radius:10px;margin-bottom:20px;font-size:13px;">
-            ⚠️ <b>Mode Pratinjau Frontend:</b> Isi <code>GAS_URL</code> di <code>js/config.js</code> dengan URL <code>/exec</code> Google Apps Script agar login &amp; penyimpanan data aktif.
-          </div>` : ''}
-
-          <div class="hero-pill">✨ Simulasi CAT &amp; Bank Soal Hukum Terkurasi</div>
-          <h1 class="hero-title">Taklukkan Seleksi Profesi &amp; Instansi Hukum dengan Simulasi CAT Akurat</h1>
-          <p class="hero-sub">
-            Persiapan terstruktur untuk seleksi <b>Calon Hakim</b>, <b>CPNS Hukum</b> (Mahkamah Agung &amp; Kejaksaan),
-            serta <b>Ujian Profesi Advokat (UPA)</b> berbasis pengalaman nyata praktisi hukum.
-          </p>
-          <div class="hero-cta-row">
-            <button class="btn btn-primary" data-action="go" data-route="register">Mulai Latihan Gratis →</button>
-            <button class="btn btn-secondary" data-action="go" data-route="login">Masuk ke Akun</button>
-          </div>
-
-          <section class="feature-strip" id="keunggulan">
-            <div class="feature-card">
-              <div class="feat-ico red">⏱️</div>
-              <div>
-                <h4>Simulasi CAT Time-Boxed</h4>
-                <p>Uji ketahanan waktu sesuai standar ujian resmi dengan auto-save.</p>
+        <main>
+          <section class="ld-hero">
+            <div class="ld-in">
+              <div class="ld-hero-t">
+                <h1>Taklukkan seleksi profesi dan instansi hukum dengan simulasi CAT akurat</h1>
+                <p>Persiapan terstruktur untuk seleksi Calon Hakim, CPNS Hukum (Mahkamah Agung dan Kejaksaan), serta Ujian Profesi Advokat (UPA).</p>
+                <div class="ax-row">
+                  <button class="btn px-white" data-action="go" data-route="register">Mulai Latihan${LUC.arrow}</button>
+                  <button class="btn ld-line" data-action="go" data-route="login">Masuk ke Akun</button>
+                </div>
+                ${totalSoal ? `<p class="ld-fact"><strong>${totalSoal.toLocaleString('id-ID')}</strong> soal dengan pembahasan untuk 3 jalur seleksi</p>` : ''}
               </div>
-            </div>
-            <div class="feature-card">
-              <div class="feat-ico gold">⚖️</div>
-              <div>
-                <h4>Pembahasan Praktisi Hukum</h4>
-                <p>Analisis pasal, doktrin, dan yurisprudensi dari lulusan seleksi resmi.</p>
-              </div>
-            </div>
-            <div class="feature-card">
-              <div class="feat-ico green">📊</div>
-              <div>
-                <h4>Rapor &amp; Grafik Evaluasi</h4>
-                <p>Pantau progres skor, akurasi per sub-materi, dan passing grade.</p>
-              </div>
+              ${ART_SCALES}
             </div>
           </section>
 
-          <div class="kpi-strip">
-            <div class="kpi-stat">
-              <strong>${esc(totalSoal)}</strong>
-              <span>Soal Terkurasi &amp; Pembahasan</span>
-            </div>
-            <div class="kpi-stat">
-              <strong>3</strong>
-              <span>Jalur Seleksi Hukum Utama</span>
-            </div>
-            <div class="kpi-stat">
-              <strong>Evaluasi Instan</strong>
-              <span>Skor, Passing Grade &amp; Rapor PDF</span>
-            </div>
-          </div>
+          ${!IS_CONFIGURED ? `<div class="ld-in"><p class="px-note"><strong>Mode pratinjau:</strong> isi <code>GAS_URL</code> di <code>js/config.js</code> agar login dan penyimpanan data aktif.</p></div>` : ''}
 
-          <section id="program-seleksi" style="margin-bottom:44px;">
-            <div class="section-eyebrow">JALUR PERSIAPAN</div>
-            <div class="section-head-row">
-              <h2>Program Seleksi</h2>
-              <p>Pilih jalur ujian sesuai target karier hukum Anda.</p>
-            </div>
-            <div class="program-grid">
-              <div class="program-card">
-                <div>
-                  <div class="feat-ico red">🏛️</div>
-                  <h3>Calon Hakim</h3>
-                  <p>Simulasi CAT &amp; Latihan Soal Hukum Acara Perdata, Pidana, Kelembagaan MA, dan Kode Etik KEPPH.</p>
-                </div>
-                <div class="program-foot">
-                  <span class="pill pill-warning">Fokus Yudisial</span>
-                  <button class="btn btn-ghost" data-action="go" data-route="register">Mulai →</button>
-                </div>
-              </div>
-              <div class="program-card">
-                <div>
-                  <div class="feat-ico gold">📖</div>
-                  <h3>CPNS Hukum</h3>
-                  <p>Persiapan Analis Perkara Peradilan Mahkamah Agung, Kejaksaan, serta kementerian/lembaga terkait.</p>
-                </div>
-                <div class="program-foot">
-                  <span class="pill pill-danger">SKB &amp; CAT</span>
-                  <button class="btn btn-ghost" data-action="go" data-route="register">Mulai →</button>
-                </div>
-              </div>
-              <div class="program-card">
-                <div>
-                  <div class="feat-ico red">⚖️</div>
-                  <h3>Ujian Profesi Advokat (UPA)</h3>
-                  <p>Bank soal intensif Hukum Acara Perdata, Pidana, PTUN, Surat Kuasa Khusus, dan Kode Etik Advokat.</p>
-                </div>
-                <div class="program-foot">
-                  <span class="pill pill-success">Profesi Advokat</span>
-                  <button class="btn btn-ghost" data-action="go" data-route="register">Mulai →</button>
-                </div>
-              </div>
-            </div>
-          </section>
+          <section class="ld-sec" id="program-seleksi"><div class="ld-in">
+            <h2>Program seleksi</h2><p class="ld-sub">Pilih jalur ujian sesuai target karier hukum Anda.</p>
+            <div class="ax-cards">${program.map(([kat, nama, ico, isi]) => `
+              <article class="ov-card ax-paket"><div class="ax-cover ld-cover ${katClass(kat)}"><h3>${nama}</h3>${ico}</div>
+                <div class="ax-paket-in"><p class="ax-p">${isi}</p><div><button class="btn btn-secondary" data-action="go" data-route="register" aria-label="Mulai persiapan ${nama}">Mulai${LUC.arrow}</button></div></div></article>`).join('')}</div>
+          </div></section>
 
-          ${pakets.length ? `
-          <section id="paket-preview">
-            <div class="section-eyebrow">KATALOG TRYOUT</div>
-            <div class="section-head-row">
-              <h2>Paket Simulasi Tersedia</h2>
-              <p>Masuk atau daftar untuk langsung mengerjakan paket simulasi CAT.</p>
-            </div>
-            <div class="packages-grid">
-              ${pakets.slice(0, 3).map(p => `
-                <div class="package-card">
-                  <div>
-                    <span class="pill pill-neutral">${esc(p.KategoriSeleksi)}</span>
-                    <h3 style="margin:12px 0 6px;font-size:16px;">${esc(p.JudulPaket)}</h3>
-                    <p style="font-size:13px;color:var(--text-secondary);margin:0;">${esc(p.Deskripsi)}</p>
-                    <div class="package-spec-box">${esc(p.JumlahSoal)} Soal • ${esc(p.DurasiMenit)} Menit • Passing Grade ${esc(p.PassingGrade)}</div>
-                  </div>
-                  <div style="display:flex;align-items:center;justify-content:space-between;">
-                    <strong>${fmtRupiah(p.Harga)}</strong>
-                    <button class="btn btn-primary btn-sm" data-action="go" data-route="login">Coba Paket →</button>
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-          </section>` : ''}
+          <section class="ld-sec ld-soft" id="keunggulan"><div class="ld-in">
+            <h2>Berlatih, lalu tahu apa yang perlu diperbaiki</h2>
+            <div class="ld-feats">${unggul.map(([ico, j, isi]) => `<div>${ico}<div><h3>${j}</h3><p class="ax-p">${isi}</p></div></div>`).join('')}</div>
+          </div></section>
+
+          ${pakets.length ? `<section class="ld-sec" id="paket-preview"><div class="ld-in">
+            <h2>Paket simulasi tersedia</h2><p class="ld-sub">Masuk atau daftar untuk mengerjakan paket simulasi CAT.</p>
+            <div class="ax-cards">${pakets.slice(0, 3).map(p => `
+              <article class="ov-card ax-paket"><div class="ax-paket-in">
+                <div><span class="ov-note">${esc(p.KategoriSeleksi)}</span><h3 class="ld-h3">${esc(p.JudulPaket)}</h3><p class="ax-p">${esc(p.Deskripsi)}</p><p class="ov-note" style="margin-top:8px">${paketSpec(p)}</p></div>
+                <div class="ax-between"><strong>${fmtRupiah(p.Harga)}</strong><button class="btn btn-primary" data-action="go" data-route="login" aria-label="Coba paket ${esc(p.JudulPaket)}">Coba Paket</button></div>
+              </div></article>`).join('')}</div>
+          </div></section>` : ''}
         </main>
 
-        <footer class="landing-footer">
-          <div class="landing-footer-inner">
-            <span>LexGo.hukum — Platform Simulasi CAT &amp; Bank Soal Hukum Indonesia</span>
-            <span><a href="#darurat" data-action="go-darurat">Akses Pengelola</a></span>
-          </div>
-        </footer>
-      </div>
-    `;
+        <footer class="ld-foot"><div class="ld-in"><span>LexGo.hukum, platform simulasi CAT dan bank soal hukum Indonesia</span><a href="#darurat" data-action="go-darurat">Akses Pengelola</a></div></footer>
+      </div>`;
   }
 
   // ========================================================================
@@ -522,67 +451,44 @@
   function renderAuthPage() {
     const isReg = STATE.route === 'register';
     const isDarurat = window.location.hash === '#darurat';
+    const fld = (id, label, input) => `<div class="field"><label for="${id}">${label}</label>${input}</div>`;
+    const pass = attrs => `<div class="au-pass"><input class="input" id="au-pass" type="password" name="password" required ${attrs}><button type="button" class="icon-btn" data-action="toggle-pass" aria-label="Tampilkan kata sandi" aria-pressed="false">${LUC.eye}</button></div>`;
+    const title = isReg ? 'Daftar akun peserta' : (isDarurat ? 'Masuk pengelola (darurat)' : 'Masuk ke portal');
+    const sub = isReg ? 'Mulai latihan simulasi CAT hukum.' : (isDarurat ? 'Khusus pengelola LexGo.hukum.' : 'Untuk peserta dan administrator.');
 
     return `
-      <div class="auth-page">
-        <div class="auth-card">
-          <div class="auth-header">
-            <div class="brand-badge">${ICO.scales}</div>
-            <h1>${isReg ? 'Daftar Akun LexGo.hukum' : (isDarurat ? 'Masuk Pengelola (Darurat)' : 'Masuk ke Portal LexGo.hukum')}</h1>
-            <p>${isReg ? 'Mulai latihan simulasi CAT hukum terkurasi praktisi' : 'Simulasi CAT &amp; Bank Soal Hukum Indonesia'}</p>
-          </div>
+      <div class="au">
+        <aside class="au-side">
+          <div class="ld-brand"><span class="brand-icon-box">${ICO.scales}</span>LexGo.hukum</div>
+          <p class="au-tag">Berlatih seperti ujian sebenarnya</p>
+          ${ART_SCALES}
+        </aside>
+        <main class="au-main"><div class="au-box">
+          <h1>${title}</h1><p class="ld-sub">${sub}</p>
+          <form id="${isReg ? 'form-register' : 'form-login'}">
+            ${isReg
+              ? fld('au-nama', 'Nama lengkap', '<input class="input" id="au-nama" name="nama" required autocomplete="name" placeholder="Nama dan gelar">')
+                + fld('au-email', 'Email aktif', '<input class="input" id="au-email" type="email" name="email" required autocomplete="email" placeholder="nama@email.com">')
+                + fld('au-target', 'Target seleksi utama', '<select class="select" id="au-target" name="targetSeleksi"><option value="Calon Hakim">Calon Hakim</option><option value="CPNS Hukum">CPNS Hukum (MA / Kejaksaan / Kemenkumham)</option><option value="UPA">Ujian Profesi Advokat (UPA)</option></select>')
+                + fld('au-instansi', 'Instansi atau kampus, opsional', '<input class="input" id="au-instansi" name="instansiAsal" autocomplete="organization">')
+                + fld('au-pass', 'Kata sandi, minimal 6 karakter', pass('minlength="6" autocomplete="new-password"'))
+              : fld('au-email', isDarurat ? 'Username pengelola' : 'Email atau username', `<input class="input" id="au-email" name="email" required autocomplete="username" autocapitalize="none" value="${isDarurat ? 'darurat' : ''}" placeholder="nama@email.com">`)
+                + fld('au-pass', 'Kata sandi', pass('autocomplete="current-password"'))}
+            <p class="px-note" id="auth-error" role="alert" hidden></p>
+            <button class="btn btn-primary btn-full" type="submit" id="btn-auth-submit">${isReg ? 'Buat Akun &amp; Masuk' : 'Masuk ke Portal'}</button>
+          </form>
+          <p class="au-alt">${isReg ? 'Sudah punya akun?' : 'Belum punya akun?'} <button type="button" class="au-link" data-action="go" data-route="${isReg ? 'login' : 'register'}">${isReg ? 'Masuk' : 'Daftar peserta baru'}</button></p>
+          <button type="button" class="au-link" data-action="go" data-route="landing">${LUC.left}Kembali ke beranda</button>
+        </div></main>
+      </div>`;
+  }
 
-          ${isReg ? `
-            <form id="form-register">
-              <div class="field">
-                <label>Nama Lengkap</label>
-                <input class="input" name="nama" required placeholder="Contoh: Budi Santoso, S.H.">
-              </div>
-              <div class="field">
-                <label>Email Aktif</label>
-                <input class="input" type="email" name="email" required placeholder="nama@email.com">
-              </div>
-              <div class="field">
-                <label>Target Seleksi Utama</label>
-                <select class="select" name="targetSeleksi">
-                  <option value="Calon Hakim">Calon Hakim</option>
-                  <option value="CPNS Hukum">CPNS Hukum (MA / Kejaksaan / Kemenkumham)</option>
-                  <option value="UPA">Ujian Profesi Advokat (UPA)</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Instansi / Asal Kampus</label>
-                <input class="input" name="instansiAsal" placeholder="Opsional: Pengadilan / FH Universitas...">
-              </div>
-              <div class="field">
-                <label>Kata Sandi (min. 6 karakter)</label>
-                <input class="input" type="password" name="password" minlength="6" required placeholder="••••••">
-              </div>
-              <button class="btn btn-primary btn-full" type="submit" id="btn-auth-submit">Buat Akun &amp; Masuk</button>
-            </form>
-            <div class="auth-divider">Sudah memiliki akun?</div>
-            <button class="btn btn-secondary btn-full" data-action="go" data-route="login">Masuk ke Portal</button>
-          ` : `
-            <form id="form-login">
-              <div class="field">
-                <label>${isDarurat ? 'Username Pengelola' : 'Email / Username'}</label>
-                <input class="input" name="email" required value="${isDarurat ? 'darurat' : ''}" placeholder="nama@email.com">
-              </div>
-              <div class="field">
-                <label>Kata Sandi</label>
-                <input class="input" type="password" name="password" required placeholder="••••••">
-              </div>
-              <button class="btn btn-primary btn-full" type="submit" id="btn-auth-submit">Masuk ke Portal</button>
-            </form>
-            <div class="auth-divider">Belum punya akun peserta?</div>
-            <div style="display:grid;gap:8px;">
-              <button class="btn btn-secondary btn-full" data-action="go" data-route="register">Daftar Peserta Baru</button>
-              <button class="btn btn-ghost btn-full" data-action="go" data-route="landing">← Kembali ke Beranda Utama</button>
-            </div>
-          `}
-        </div>
-      </div>
-    `;
+  // Galat masuk/daftar tampil di dalam form, dekat tombolnya
+  function authError(msg) {
+    const box = document.getElementById('auth-error');
+    if (!box) { if (msg) toast(msg, 'error'); return; }
+    box.textContent = msg || '';
+    box.hidden = !msg;
   }
 
   // ========================================================================
@@ -949,7 +855,7 @@
       <footer class="ex-foot"><div>
         <button class="btn btn-secondary" data-action="cat-prev" ${n === 1 ? 'disabled' : ''} aria-label="Soal sebelumnya">${LUC.left}<span class="ex-lbl">Sebelumnya</span></button>
         <div class="ax-row" style="flex-wrap:nowrap"><button class="btn btn-secondary ex-narrow" data-action="cat-nums" aria-label="Daftar nomor soal">${LUC.grid}</button>
-        <button class="btn btn-secondary ${flagged ? 'ex-flag' : ''}" data-action="cat-flag" data-soal="${esc(q.SoalID)}" aria-pressed="${flagged}">${LUC.flag}Ragu-ragu</button></div>
+        <button class="btn btn-secondary ${flagged ? 'ex-flag' : ''}" data-action="cat-flag" data-soal="${esc(q.SoalID)}" aria-pressed="${flagged}" aria-label="Ragu-ragu">${LUC.flag}<span class="ex-flag-t">Ragu-ragu</span></button></div>
         <button class="btn btn-primary" data-action="${last ? 'cat-confirm-submit' : 'cat-next'}" aria-label="${last ? 'Kumpulkan ujian' : 'Soal berikutnya'}">${last ? 'Kumpulkan' : `<span class="ex-lbl">Berikutnya</span>${LUC.right}`}</button>
       </div></footer>
     </div>`;
@@ -1473,7 +1379,7 @@
     openModal(`
       <div class="modal-head">
         <h3>Buka Akses Paket Tryout</h3>
-        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
+        <button class="btn btn-ghost btn-sm" data-action="close-modal" aria-label="Tutup">${LUC.x}</button>
       </div>
       <div style="background:var(--bg-canvas);padding:14px;border-radius:10px;border:1px solid var(--border);margin-bottom:16px;">
         <strong style="display:block;font-size:15px;">${esc(p.JudulPaket)}</strong>
@@ -1501,7 +1407,7 @@
     openModal(`
       <div class="modal-head">
         <h3>${paketId ? 'Edit Paket Ujian' : 'Tambah Paket Ujian Baru'}</h3>
-        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
+        <button class="btn btn-ghost btn-sm" data-action="close-modal" aria-label="Tutup">${LUC.x}</button>
       </div>
       <form id="form-save-paket">
         <input type="hidden" name="PaketID" value="${esc(existing.PaketID || '')}">
@@ -1543,7 +1449,7 @@
     openModal(`
       <div class="modal-head">
         <h3>${soalId ? 'Edit Butir Soal CAT' : 'Tambah Soal CAT Baru'}</h3>
-        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
+        <button class="btn btn-ghost btn-sm" data-action="close-modal" aria-label="Tutup">${LUC.x}</button>
       </div>
       <form id="form-save-soal">
         <input type="hidden" name="SoalID" value="${esc(s.SoalID || '')}">
@@ -1595,7 +1501,7 @@
     openModal(`
       <div class="modal-head">
         <h3>Impor Soal Massal (Format Pipe <code>|</code>)</h3>
-        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
+        <button class="btn btn-ghost btn-sm" data-action="close-modal" aria-label="Tutup">${LUC.x}</button>
       </div>
       <form id="form-bulk-soal">
         <div class="field">
@@ -1640,7 +1546,7 @@
     pr.innerHTML = `
       <div style="border-bottom:3px solid #991B1B;padding-bottom:12px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;">
         <div>
-          <h1 style="margin:0;color:#991B1B;font-size:22px;">⚖️ LexGo.hukum — Rapor Evaluasi CAT</h1>
+          <h1 style="margin:0;color:#991B1B;font-size:22px;">LexGo.hukum: Rapor Evaluasi CAT</h1>
           <div style="font-size:12px;color:#555;">${esc(title)}</div>
         </div>
         <div style="text-align:right;font-size:12px;">
@@ -1783,8 +1689,20 @@
     document.querySelectorAll('[data-action]').forEach(el => {
       el.onclick = async function (e) {
         const act = el.getAttribute('data-action');
-        if (act === 'go') {
+        if (act === 'toggle-pass') {
+          const inp = document.getElementById('au-pass');
+          const show = inp.type === 'password';
+          inp.type = show ? 'text' : 'password';
+          el.setAttribute('aria-pressed', String(show));
+          el.setAttribute('aria-label', show ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi');
+        } else if (act === 'go') {
+          // Keluar dari mode darurat saat berpindah halaman
+          if (window.location.hash === '#darurat') history.replaceState(null, '', window.location.pathname + window.location.search);
           go(el.getAttribute('data-route'));
+        } else if (act === 'retry-boot') {
+          STATE.bootFailed = false;
+          render();
+          refreshBoot(false);
         } else if (act === 'go-darurat') {
           e.preventDefault();
           window.location.hash = '#darurat';
@@ -2009,9 +1927,10 @@
       const fd = Object.fromEntries(new FormData(fLogin));
       const btn = document.getElementById('btn-auth-submit');
       btn.disabled = true; btn.textContent = 'Memverifikasi...';
+      authError('');
       const res = await api('login', fd);
       btn.disabled = false; btn.textContent = 'Masuk ke Portal';
-      if (!res.success) { toast(res.message, 'error'); return; }
+      if (!res.success) { authError(res.message || 'Gagal terhubung ke server. Coba lagi.'); return; }
       STATE.token = res.data.token;
       localStorage.setItem(LS_TOKEN, STATE.token);
       if (window.location.hash === '#darurat') history.replaceState(null, '', ' ');
@@ -2027,9 +1946,10 @@
       const fd = Object.fromEntries(new FormData(fReg));
       const btn = document.getElementById('btn-auth-submit');
       btn.disabled = true; btn.textContent = 'Mendaftarkan...';
+      authError('');
       const res = await api('register', fd);
       btn.disabled = false; btn.textContent = 'Buat Akun & Masuk';
-      if (!res.success) { toast(res.message, 'error'); return; }
+      if (!res.success) { authError(res.message || 'Gagal terhubung ke server. Coba lagi.'); return; }
       STATE.token = res.data.token;
       localStorage.setItem(LS_TOKEN, STATE.token);
       STATE.route = 'dashboard';
@@ -2160,6 +2080,18 @@
   // ========================================================================
   // BOOTSTRAP AWAL (SWR: TAMPIL INSTAN DARI CACHE, REFRESH DIAM-DIAM)
   // ========================================================================
+  let _publicLoading = false;
+  async function loadPublicData() {
+    if (!IS_CONFIGURED || STATE.publicData || _publicLoading) return;
+    _publicLoading = true;
+    const res = await api('publicLanding', {}, { silent: true });
+    _publicLoading = false;
+    if (!res.success || !res.data) return;
+    STATE.publicData = res.data;
+    // Jangan gambar ulang form masuk/daftar yang mungkin sedang diisi
+    if (!STATE.token && STATE.route === 'landing') render();
+  }
+
   async function init() {
     if (window.location.hash === '#darurat' && !STATE.token) {
       STATE.route = 'login';
@@ -2180,13 +2112,7 @@
       }
     } else {
       render();
-      if (IS_CONFIGURED) {
-        const res = await api('publicLanding', {}, { silent: true });
-        if (res.success && res.data) {
-          STATE.publicData = res.data;
-          render();
-        }
-      }
+      loadPublicData();
     }
   }
 
