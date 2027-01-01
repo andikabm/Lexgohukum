@@ -11,6 +11,7 @@
 
   const LS_TOKEN = 'lexgo_token_v1';
   const LS_BOOT = 'lexgo_boot_v1';
+  const LS_NAV_MINI = 'lexgo_nav_mini_v1';
   const LS_EXAM_PREFIX = 'lexgo_exam_v1_';
 
   const _inflight = {};
@@ -49,7 +50,8 @@
       configData: null,
       migrasiRes: null
     },
-    mobileMenuOpen: false
+    mobileMenuOpen: false,
+    navMini: localStorage.getItem(LS_NAV_MINI) === '1'
   };
 
   // ========================================================================
@@ -214,10 +216,52 @@
     db: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>'
   };
 
+  // Ikon Lucide (lucide.dev, lisensi ISC) untuk tampilan baru
+  const LUC = {
+    home: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1" /> <rect width="7" height="5" x="14" y="3" rx="1" /> <rect width="7" height="9" x="14" y="12" rx="1" /> <rect width="7" height="5" x="3" y="16" rx="1" /></svg>',
+    beranda: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>',
+    user: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /> <circle cx="12" cy="7" r="4" /></svg>',
+    users: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <circle cx="9" cy="7" r="4" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>',
+    exam: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /> <path d="M14 2v4a2 2 0 0 0 2 2h4" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg>',
+    library: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6 4 14" /> <path d="M12 6v14" /> <path d="M8 8v12" /> <path d="M4 4v16" /></svg>',
+    book: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14" /> <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" /></svg>',
+    bell: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /> <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>',
+    megaphone: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3z" /> <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" /></svg>',
+    card: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /> <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></svg>',
+    verif: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z" /> <path d="m9 12 2 2 4-4" /></svg>',
+    settings: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /> <circle cx="12" cy="12" r="3" /></svg>',
+    logout: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /> <polyline points="16 17 21 12 16 7" /> <line x1="21" x2="9" y1="12" y2="12" /></svg>',
+    search: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8" /> <path d="m21 21-4.3-4.3" /></svg>',
+    shield: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1" /> <rect width="7" height="5" x="14" y="3" rx="1" /> <rect width="7" height="9" x="14" y="12" rx="1" /> <rect width="7" height="5" x="3" y="16" rx="1" /></svg>',
+    portal: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" /> <path d="M22 10v6" /> <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" /></svg>',
+    menu: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12" /> <line x1="4" x2="20" y1="6" y2="6" /> <line x1="4" x2="20" y1="18" y2="18" /></svg>',
+    db: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3" /> <path d="M3 5V19A9 3 0 0 0 21 19V5" /> <path d="M3 12A9 3 0 0 0 21 12" /></svg>',
+    panel: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M9 3v18" /></svg>',
+    down: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>',
+    right: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>',
+    history: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /> <path d="M12 7v5l4 2" /></svg>',
+    clock: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <polyline points="12 6 12 12 16 14" /></svg>',
+    ok: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="m9 12 2 2 4-4" /></svg>',
+    inbox: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12" /> <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" /></svg>',
+  };
+
   // ========================================================================
   // RENDER DISPATCHER
   // ========================================================================
+  // Kolom pencarian memicu render ulang tiap ketikan: kembalikan fokus dan posisi kursor.
   function render() {
+    const act = document.activeElement;
+    const keep = act && act.id && act.tagName === 'INPUT' && act.closest('#app')
+      ? { id: act.id, start: act.selectionStart, end: act.selectionEnd } : null;
+    renderApp();
+    if (!keep) return;
+    const el = document.getElementById(keep.id);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    try { el.setSelectionRange(keep.start, keep.end); } catch (_) {}
+  }
+
+  function renderApp() {
     const app = document.getElementById('app');
     if (!app) return;
 
@@ -493,22 +537,22 @@
     const activePaketCount = paketList.filter(p => p.aksesStatus === 'Aktif').length;
 
     const participantNav = [
-      { id: 'dashboard', label: 'Beranda', icon: ICO.home },
-      { id: 'biodata', label: 'Biodata', icon: ICO.user },
-      { id: 'paket', label: 'Try Out', icon: ICO.exam, badge: activePaketCount || '' },
-      { id: 'latihan', label: 'Latihan Soal', icon: ICO.book },
-      { id: 'pengumuman', label: 'Pengumuman', icon: ICO.bell, badge: pengumuman.length || '' },
-      { id: 'pembayaran', label: 'Pembayaran', icon: ICO.card },
-      { id: 'akun', label: 'Akun', icon: ICO.settings }
+      { id: 'dashboard', label: 'Beranda', icon: LUC.beranda },
+      { id: 'biodata', label: 'Biodata', icon: LUC.user },
+      { id: 'paket', label: 'Try Out', icon: LUC.exam, badge: activePaketCount || '' },
+      { id: 'latihan', label: 'Latihan Soal', icon: LUC.book },
+      { id: 'pengumuman', label: 'Pengumuman', icon: LUC.megaphone, badge: pengumuman.length || '' },
+      { id: 'pembayaran', label: 'Pembayaran', icon: LUC.card },
+      { id: 'akun', label: 'Akun', icon: LUC.settings }
     ];
 
     const adminNav = [
-      { id: 'admin-overview', label: 'Overview', icon: ICO.home },
-      { id: 'admin-soal', label: 'Paket & Bank Soal', icon: ICO.exam },
-      { id: 'admin-verif', label: 'Verifikasi Bayar', icon: ICO.card },
-      { id: 'admin-users', label: 'Direktori Peserta', icon: ICO.user },
-      { id: 'admin-pengumuman', label: 'Pengumuman', icon: ICO.bell },
-      { id: 'admin-sistem', label: 'Pengaturan & Migrasi', icon: ICO.db }
+      { id: 'admin-overview', label: 'Overview', icon: LUC.home },
+      { id: 'admin-soal', label: 'Paket & Bank Soal', icon: LUC.library },
+      { id: 'admin-verif', label: 'Verifikasi Bayar', icon: LUC.verif, badge: pendingVerifCount() || '' },
+      { id: 'admin-users', label: 'Direktori Peserta', icon: LUC.users },
+      { id: 'admin-pengumuman', label: 'Pengumuman', icon: LUC.megaphone },
+      { id: 'admin-sistem', label: 'Pengaturan & Migrasi', icon: LUC.settings }
     ];
 
     const navList = isAdminMode ? adminNav : participantNav;
@@ -516,7 +560,7 @@
     const useProtrude = !isAdminMode && !isCatMode && activeRoute === 'dashboard';
 
     return `
-      <div class="app-shell ${isAdminMode ? 'admin-mode' : ''}">
+      <div class="app-shell ${isAdminMode ? 'admin-mode' : ''} ${STATE.navMini ? 'nav-mini' : ''}">
         <aside class="sidebar ${STATE.mobileMenuOpen ? 'open' : ''}">
           <div class="sidebar-brand">
             <div class="sidebar-brand-icon">${ICO.scales}</div>
@@ -531,7 +575,7 @@
               const isAct = activeRoute === item.id;
               const cls = isAct ? (useProtrude ? 'active-protrude' : 'active-pill') : '';
               return `
-                <button class="nav-item ${cls}" data-action="nav" data-route="${item.id}">
+                <button class="nav-item ${cls}" data-action="nav" data-route="${item.id}" title="${esc(item.label)}" ${isAct ? 'aria-current="page"' : ''}>
                   <span class="nav-item-left">${item.icon}<span>${item.label}</span></span>
                   ${item.badge ? `<span class="nav-badge">${item.badge}</span>` : ''}
                 </button>
@@ -550,14 +594,16 @@
           <div class="sidebar-footer">
             ${user.role === 'Admin' ? `
               <button class="nav-item foot-btn" data-action="nav" data-route="${isAdminMode ? 'dashboard' : 'admin-overview'}">
-                <span class="nav-item-left">${ICO.shield}<span>${isAdminMode ? 'Portal Peserta' : 'Panel Admin'}</span></span>
+                <span class="nav-item-left">${isAdminMode ? LUC.portal : LUC.shield}<span>${isAdminMode ? 'Portal Peserta' : 'Panel Admin'}</span></span>
               </button>
             ` : ''}
             <button class="nav-item foot-btn" data-action="logout">
-              <span class="nav-item-left">${ICO.logout}<span>Keluar</span></span>
+              <span class="nav-item-left">${LUC.logout}<span>Keluar</span></span>
             </button>
           </div>
         </aside>
+
+        <button class="nav-scrim ${STATE.mobileMenuOpen ? 'open' : ''}" data-action="toggle-mobile-menu" aria-label="Tutup menu"></button>
 
         <div class="main-workspace ${isCatMode ? 'slate-bg' : ''}">
           ${!isCatMode ? renderTopBar(user, isAdminMode) : ''}
@@ -567,28 +613,44 @@
     `;
   }
 
+  function pendingVerifCount() {
+    const ov = STATE.admin.overview;
+    return Number((ov && ov.kpi && ov.kpi.pendingVerif) || 0);
+  }
+
   function renderTopBar(user, isAdminMode) {
+    // Admin: lonceng menuju antrean pembayaran. Peserta: menuju pengumuman.
+    const count = isAdminMode ? pendingVerifCount() : (STATE.boot.pengumuman || []).length;
+    const label = isAdminMode ? 'Pembayaran menunggu verifikasi' : 'Pengumuman';
     return `
       <header class="topbar">
         <div class="topbar-left">
-          <button class="mobile-menu-btn" data-action="toggle-mobile-menu" aria-label="Buka menu">${ICO.menu}</button>
+          <button class="mobile-menu-btn" data-action="toggle-mobile-menu" aria-label="Buka menu">${LUC.menu}</button>
+          <button class="icon-btn nav-toggle" data-action="toggle-nav-mini" aria-label="Ciutkan atau lebarkan sidebar">${LUC.panel}</button>
           <div class="search-box">
             <span class="search-ico">${ICO.search}</span>
-            <input type="text" id="global-search-input" value="${esc(STATE.searchQuery)}" placeholder="${isAdminMode ? 'Cari soal, peserta, atau paket...' : 'Cari paket ujian atau materi hukum...'}">
+            <input type="text" id="global-search-input" value="${esc(STATE.searchQuery)}" aria-label="Cari" placeholder="${isAdminMode ? 'Cari soal, peserta, atau paket...' : 'Cari paket ujian atau materi hukum...'}">
           </div>
         </div>
         <div class="topbar-right">
-          <button class="notif-btn" data-action="nav" data-route="pengumuman" title="Lihat Pengumuman">
-            ${ICO.bell}
-            ${(STATE.boot.pengumuman || []).length ? '<span class="notif-dot"></span>' : ''}
+          <button class="notif-btn" data-action="nav" data-route="${isAdminMode ? 'admin-verif' : 'pengumuman'}" title="${label}" aria-label="${label}: ${count}">
+            ${LUC.bell}
+            ${count ? `<span class="notif-count">${count > 99 ? '99+' : count}</span>` : ''}
           </button>
-          <div class="user-chip">
-            <div class="user-chip-text">
-              <strong>${esc(user.nama || 'Peserta')}</strong>
-              <small>${esc(user.role === 'Admin' ? 'Administrator' : ('Peserta ' + (user.targetSeleksi || '')))}</small>
+          <details class="user-menu">
+            <summary class="user-chip" aria-label="Menu profil">
+              ${LUC.down}
+              <div class="user-chip-text">
+                <strong>${esc(user.nama || 'Peserta')}</strong>
+                <small>${esc(user.role === 'Admin' ? 'Administrator' : ('Peserta ' + (user.targetSeleksi || '')))}</small>
+              </div>
+              <div class="avatar-circle">${esc(initials(user.nama))}</div>
+            </summary>
+            <div class="user-menu-list">
+              <button data-action="nav" data-route="akun">${LUC.user}Akun saya</button>
+              <button data-action="logout">${LUC.logout}Keluar</button>
             </div>
-            <div class="avatar-circle">${esc(initials(user.nama))}</div>
-          </div>
+          </details>
         </div>
       </header>
     `;
@@ -1304,75 +1366,122 @@
     }
   }
 
+  // Peserta baru per pekan (8 pekan terakhir) dari field tanggalDaftar milik listUsers.
+  function pesertaPerPekan(users) {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    const weeks = Array.from({ length: 8 }, (_, i) => {
+      const from = new Date(start); from.setDate(from.getDate() - (7 - i) * 7);
+      const to = new Date(from); to.setDate(to.getDate() + 7);
+      return { from, to, n: 0 };
+    });
+    let valid = 0;
+    users.forEach(u => {
+      if (u.role === 'Admin' || !u.tanggalDaftar) return;
+      const d = new Date(u.tanggalDaftar);
+      if (isNaN(d)) return;
+      valid++;
+      const w = weeks.find(x => d >= x.from && d < x.to);
+      if (w) w.n++;
+    });
+    return valid ? weeks : null;
+  }
+
+  function renderChartPeserta() {
+    const users = STATE.admin.usersList;
+    if (!users) return '<span class="sk" style="height:216px"></span>';
+    const weeks = pesertaPerPekan(users);
+    if (!weeks) return `<div class="ov-empty">${LUC.inbox}<p style="margin:0">Belum ada tanggal pendaftaran yang dapat ditampilkan.</p></div>`;
+    const max = Math.max(1, ...weeks.map(w => w.n));
+    const lbl = d => d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+    return `<div>
+      <div class="ov-bars" role="img" aria-label="Peserta baru per pekan: ${weeks.map(w => lbl(w.from) + ' ' + w.n).join(', ')}">
+        ${weeks.map(w => `<div title="Pekan ${lbl(w.from)}: ${w.n} peserta">${w.n}<i style="height:${w.n / max * 82}%"></i></div>`).join('')}
+      </div>
+      <div class="ov-axis" aria-hidden="true">${weeks.map(w => `<span>${lbl(w.from)}</span>`).join('')}</div>
+    </div>`;
+  }
+
+  function renderStatusBayar() {
+    const list = STATE.admin.aksesList;
+    if (!list) return '<span class="sk" style="height:52px"></span>';
+    if (!list.length) return '<p class="ov-note" style="margin:0">Belum ada pengajuan pembayaran.</p>';
+    const st = [['Menunggu', '#F59E0B'], ['Disetujui', '#16A34A'], ['Ditolak', '#B91C1C']]
+      .map(([l, c]) => ({ l, c, n: list.filter(a => a.StatusVerifikasi === l).length }));
+    return `
+      <div class="ov-split" aria-hidden="true">${st.filter(s => s.n).map(s => `<i style="flex:${s.n};background:${s.c}" title="${s.l}: ${s.n}"></i>`).join('')}</div>
+      <div class="ov-key">${st.map(s => `<span><i style="background:${s.c}"></i>${s.l} ${s.n}</span>`).join('')}</div>`;
+  }
+
   function renderAdminOverview() {
     const ov = STATE.admin.overview;
     if (!ov) {
-      return `<div class="page-body"><div class="empty-state"><p>Memuat analitik Admin...</p></div></div>`;
+      const box = h => `<div class="ov-card ov-pad"><span class="sk" style="height:${h}px"></span></div>`;
+      return `<div class="page-body" aria-busy="true"><div class="ov-grid"><span class="sk" style="height:48px;max-width:320px"></span><div class="ov-kpi">${box(84).repeat(4)}</div><div class="ov-21">${box(240)}${box(240)}</div></div></div>`;
     }
     const kpi = ov.kpi || {};
+    const num = n => Number(n || 0).toLocaleString('id-ID');
+    const pending = ov.pendingAkses || [];
+    const hasil = ov.recentHasil || [];
+    const nLulus = hasil.filter(h => h.StatusLulus === 'Lulus').length;
+    const pct = hasil.length ? Math.round(nLulus / hasil.length * 100) : 0;
+    const who = (n, s) => `<span class="ov-who"><span class="avatar-circle">${esc(initials(n))}</span><span><strong>${esc(n)}</strong><small>${esc(s)}</small></span></span>`;
+    const stat = (ico, label, val, note, route, hot) => {
+      const inner = `<span class="ov-stat-top">${label}<span class="ov-stat-ico">${ico}</span></span><strong>${num(val)}</strong><span class="ov-note">${note}</span>`;
+      return route
+        ? `<button class="ov-card ov-stat ${hot ? 'hot' : ''}" data-action="nav" data-route="${route}">${inner}</button>`
+        : `<div class="ov-card ov-stat">${inner}</div>`;
+    };
     return `
       <div class="page-body">
         <div class="page-head">
           <div>
-            <h1>Dashboard Admin LexGo.hukum</h1>
-            <p>Ringkasan aktivitas peserta, antrean verifikasi pembayaran, dan kualitas bank soal.</p>
+            <h1>Dashboard Admin</h1>
+            <p>${kpi.pendingVerif ? `Ada ${num(kpi.pendingVerif)} pembayaran yang menunggu diperiksa.` : 'Semua pembayaran sudah diperiksa.'}</p>
           </div>
           <div class="page-head-actions">
             <button class="btn btn-secondary" data-action="reload-admin-ov">Muat Ulang</button>
-            <button class="btn btn-primary" data-action="nav" data-route="admin-soal">Kelola Bank Soal →</button>
+            <button class="btn btn-primary" data-action="nav" data-route="admin-soal">Kelola Bank Soal</button>
           </div>
         </div>
 
-        <div class="kpi-4col">
-          <div class="metric-card">
-            <div class="metric-card-top"><span>Total Peserta</span><span>👥</span></div>
-            <div class="metric-big">${kpi.totalPeserta || 0}</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-card-top"><span>Total Sesi Tryout</span><span>📝</span></div>
-            <div class="metric-big">${kpi.totalSesi || 0}</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-card-top"><span>Total Butir Soal</span><span>⚖️</span></div>
-            <div class="metric-big">${kpi.totalSoal || 0}</div>
-          </div>
-          <div class="metric-card" style="border-color:${kpi.pendingVerif ? 'var(--gold)' : 'var(--border)'}">
-            <div class="metric-card-top"><span>Menunggu Verifikasi</span><span>💳</span></div>
-            <div class="metric-big" style="color:${kpi.pendingVerif ? 'var(--gold-text)' : 'var(--text-heading)'}">${kpi.pendingVerif || 0}</div>
-          </div>
-        </div>
-
-        <div class="dashboard-split" style="grid-template-columns:1fr 1fr;">
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-              <h2 style="font-size:16px;">Verifikasi Pembayaran Terbaru</h2>
-              <button class="btn btn-ghost btn-sm" data-action="nav" data-route="admin-verif">Buka Antrean →</button>
-            </div>
-            ${(ov.pendingAkses || []).length ? ov.pendingAkses.map(a => `
-              <div class="history-row">
-                <div class="history-main">
-                  <strong>${esc(a.NamaUser)}</strong>
-                  <small>${esc(a.JudulPaket)} • ${fmtRupiah(a.Nominal)}</small>
-                </div>
-                <span class="pill pill-warning">${esc(a.StatusVerifikasi)}</span>
-              </div>
-            `).join('') : '<p style="color:var(--text-secondary);">Tidak ada pengajuan pembayaran tertunda.</p>'}
+        <div class="ov-grid">
+          <div class="ov-kpi">
+            ${stat(LUC.users, 'Total Peserta', kpi.totalPeserta, 'Lihat direktori', 'admin-users')}
+            ${stat(LUC.history, 'Total Sesi Tryout', kpi.totalSesi, 'Seluruh peserta', '')}
+            ${stat(LUC.exam, 'Total Butir Soal', kpi.totalSoal, 'Buka bank soal', 'admin-soal')}
+            ${stat(LUC.clock, 'Menunggu Verifikasi', kpi.pendingVerif, 'Buka antrean', 'admin-verif', !!kpi.pendingVerif)}
           </div>
 
-          <div class="card">
-            <h2 style="font-size:16px;margin-bottom:12px;">Hasil Tryout Peserta Terbaru</h2>
-            ${(ov.recentHasil || []).length ? ov.recentHasil.map(h => `
-              <div class="history-row">
-                <div class="history-main">
-                  <strong>${esc(h.NamaUser)}</strong>
-                  <small>${esc(h.JudulPaket)}</small>
-                </div>
-                <div class="history-meta">
-                  <span class="mono" style="font-weight:700;">${h.SkorTotal}</span>
-                  <span class="pill ${h.StatusLulus === 'Lulus' ? 'pill-success' : 'pill-danger'}">${esc(h.StatusLulus)}</span>
-                </div>
-              </div>
-            `).join('') : '<p style="color:var(--text-secondary);">Belum ada sesi tryout yang diselesaikan.</p>'}
+          <div class="ov-21">
+            <section class="ov-card ov-pad">
+              <div class="ov-head"><h2>Peserta baru per pekan</h2><span class="ov-note">Delapan pekan terakhir</span></div>
+              ${renderChartPeserta()}
+            </section>
+            <section class="ov-card ov-pad">
+              ${hasil.length ? `
+                <h2>Kelulusan ${hasil.length} hasil terbaru</h2>
+                <div><div class="ov-big">${pct}%</div><span class="ov-note">${nLulus} lulus, ${hasil.length - nLulus} belum lulus</span></div>
+                <div class="ov-track"><i style="width:${pct}%"></i></div>
+              ` : '<h2>Kelulusan</h2><p class="ov-note" style="margin:0">Belum ada sesi tryout yang diselesaikan.</p>'}
+              <div class="ov-sub"><h2>Status pembayaran</h2>${renderStatusBayar()}</div>
+            </section>
+          </div>
+
+          <div class="ov-2">
+            <section class="ov-card">
+              <div class="ov-list-head"><h2>Verifikasi Pembayaran Terbaru</h2><button class="btn btn-ghost btn-sm" data-action="nav" data-route="admin-verif">Buka Antrean</button></div>
+              ${pending.length ? pending.map(a => `
+                <button class="ov-row" data-action="nav" data-route="admin-verif">${who(a.NamaUser, a.JudulPaket)}<span class="ov-end">${fmtRupiah(a.Nominal)}</span></button>
+              `).join('') : `<div class="ov-empty">${LUC.ok}<p style="margin:0">Tidak ada pengajuan pembayaran tertunda.</p></div>`}
+            </section>
+            <section class="ov-card">
+              <div class="ov-list-head"><h2>Hasil Tryout Peserta Terbaru</h2></div>
+              ${hasil.length ? hasil.map(h => `
+                <div class="ov-row">${who(h.NamaUser, h.JudulPaket)}<span class="ov-end">${esc(h.SkorTotal)}<span class="pill ${h.StatusLulus === 'Lulus' ? 'pill-success' : 'pill-danger'}">${esc(h.StatusLulus)}</span></span></div>
+              `).join('') : `<div class="ov-empty">${LUC.inbox}<p style="margin:0">Belum ada sesi tryout yang diselesaikan.</p></div>`}
+            </section>
           </div>
         </div>
       </div>
@@ -2050,6 +2159,11 @@
     } else if (route === 'admin-overview') {
       const res = await api('adminOverview');
       if (res.success) { STATE.admin.overview = res.data; render(); }
+      // Data grafik memakai endpoint baca yang sudah ada
+      if (STATE.route === 'admin-overview') {
+        if (!STATE.admin.usersList) loadRouteData('admin-users');
+        if (!STATE.admin.aksesList) loadRouteData('admin-verif');
+      }
     } else if (route === 'admin-soal') {
       const res = await api('listSoal', {});
       if (res.success) { STATE.admin.soalList = res.data; render(); }
@@ -2086,6 +2200,10 @@
           logout();
         } else if (act === 'toggle-mobile-menu') {
           STATE.mobileMenuOpen = !STATE.mobileMenuOpen;
+          render();
+        } else if (act === 'toggle-nav-mini') {
+          STATE.navMini = !STATE.navMini;
+          try { localStorage.setItem(LS_NAV_MINI, STATE.navMini ? '1' : '0'); } catch (_) {}
           render();
         } else if (act === 'close-modal') {
           closeModal();
@@ -2196,7 +2314,7 @@
             status: el.getAttribute('data-status'),
             catatan: catEl ? catEl.value : ''
           });
-          if (res.success) { toast('Status verifikasi diperbarui!', 'success'); loadRouteData('admin-verif'); }
+          if (res.success) { toast('Status verifikasi diperbarui!', 'success'); loadRouteData('admin-verif'); loadRouteData('admin-overview'); }
           else toast(res.message, 'error');
         } else if (act === 'export-users-csv') {
           const rows = (STATE.admin.usersList || []).map(u => [u.userId, u.nama, u.email, u.targetSeleksi, u.instansiAsal, u.role, u.statusAkun, u.tanggalDaftar]);
