@@ -12,11 +12,13 @@
   const LS_TOKEN = 'lexgo_token_v1';
   const LS_BOOT = 'lexgo_boot_v1';
   const LS_NAV_MINI = 'lexgo_nav_mini_v1';
+  const LS_ZOOM = 'lexgo_cat_zoom_v1';
   const LS_EXAM_PREFIX = 'lexgo_exam_v1_';
 
   const _inflight = {};
   let _writeEpoch = 0;
   let _examInterval = null;
+  let _submitting = false;
 
   const STATE = {
     route: 'landing', // landing | login | register | dashboard | biodata | paket | cat | review | pengumuman | akun | admin-*
@@ -55,6 +57,8 @@
       migrasiRes: null
     },
     mobileMenuOpen: false,
+    catNumsOpen: false,
+    catZoom: Number(localStorage.getItem(LS_ZOOM)) || 1,
     navMini: localStorage.getItem(LS_NAV_MINI) === '1'
   };
 
@@ -243,6 +247,18 @@
 
   // Ikon Lucide (lucide.dev, lisensi ISC) untuk tampilan baru
   const LUC = {
+    left: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>',
+    flag: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" /> <line x1="4" x2="4" y1="22" y2="15" /></svg>',
+    grid: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M3 12h18" /> <path d="M12 3v18" /></svg>',
+    zin: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8" /> <line x1="21" x2="16.65" y1="21" y2="16.65" /> <line x1="11" x2="11" y1="8" y2="14" /> <line x1="8" x2="14" y1="11" y2="11" /></svg>',
+    zout: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8" /> <line x1="21" x2="16.65" y1="21" y2="16.65" /> <line x1="8" x2="14" y1="11" y2="11" /></svg>',
+    target: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <circle cx="12" cy="12" r="6" /> <circle cx="12" cy="12" r="2" /></svg>',
+    award: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15.477 12.89 1.515 8.526a.5.5 0 0 1-.81.47l-3.58-2.687a1 1 0 0 0-1.197 0l-3.586 2.686a.5.5 0 0 1-.81-.469l1.514-8.526" /> <circle cx="12" cy="8" r="6" /></svg>',
+    no: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="m15 9-6 6" /> <path d="m9 9 6 6" /></svg>',
+    help: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /> <path d="M12 17h.01" /></svg>',
+    lock: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>',
+    arrow: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /> <path d="m12 5 7 7-7 7" /></svg>',
+    scale: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" /> <path d="M7 21h10" /> <path d="M12 3v18" /> <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" /></svg>',
     plus: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /> <path d="M12 5v14" /></svg>',
     edit: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></svg>',
     upload: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <polyline points="17 8 12 3 7 8" /> <line x1="12" x2="12" y1="3" y2="15" /></svg>',
@@ -278,20 +294,29 @@
     inbox: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12" /> <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" /></svg>',
   };
 
+  // Ilustrasi timbangan dan gedung pengadilan
+  const ART_SCALES = '<svg viewBox="0 0 520 300" preserveAspectRatio="xMaxYMax slice" aria-hidden="true"><circle cx="360" cy="150" r="150" fill="#8f2323"/><path d="M-1500 300h3000V262H-1500z" fill="#4a0f0f"/><path d="M205 262h315v-16H205z" fill="#a83232"/><g><path d="M218 246h34V120h-34zM468 246h34V120h-34z" fill="#c95a5a"/><path d="M240 246h12V120h-12zM490 246h12V120h-12z" fill="#a83232"/><path d="M210 120h50v-14h-50zM460 120h50v-14h-50z" fill="#e48b8b"/></g><path d="M196 106 360 30l164 76z" fill="#b94242"/><path d="M360 30l164 76H360z" fill="#9c2e2e"/><path d="M350 84h20v150h-20z" fill="#fff"/><path d="M362 84h8v150h-8z" fill="#f3c9c9"/><path d="M318 246c0-14 18-18 42-18s42 4 42 18z" fill="#fff"/><path d="M360 228c24 0 42 4 42 18h-42z" fill="#f3c9c9"/><circle cx="360" cy="80" r="11" fill="#fff"/><path d="M284 104q76-26 152 0" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round"/><path d="M286 106l-26 62m26-62 26 62M434 106l-26 62m26-62 26 62" stroke="#f3c9c9" stroke-width="2.5"/><path d="M254 168h64a32 24 0 0 1-64 0zM402 168h64a32 24 0 0 1-64 0z" fill="#fff"/><path d="M286 168h32a32 24 0 0 1-32 24zM434 168h32a32 24 0 0 1-32 24z" fill="#f3c9c9"/></svg>';
+
   // ========================================================================
   // RENDER DISPATCHER
   // ========================================================================
   // Kolom pencarian memicu render ulang tiap ketikan: kembalikan fokus dan posisi kursor.
   function render() {
     const act = document.activeElement;
-    const keep = act && act.id && act.tagName === 'INPUT' && act.closest('#app')
-      ? { id: act.id, start: act.selectionStart, end: act.selectionEnd } : null;
+    let sel = '', caret = null;
+    if (act && act.closest && act.closest('#app')) {
+      if (act.id && act.tagName === 'INPUT') {
+        sel = '#' + act.id;
+        caret = [act.selectionStart, act.selectionEnd];
+      } else if (act.tagName === 'BUTTON' && act.dataset.action) {
+        sel = Object.keys(act.dataset).map(k => '[data-' + k + '="' + CSS.escape(act.dataset[k]) + '"]').join('');
+      }
+    }
     renderApp();
-    if (!keep) return;
-    const el = document.getElementById(keep.id);
+    const el = sel && document.querySelector('#app ' + sel);
     if (!el) return;
     el.focus({ preventScroll: true });
-    try { el.setSelectionRange(keep.start, keep.end); } catch (_) {}
+    if (caret) try { el.setSelectionRange(caret[0], caret[1]); } catch (_) {}
   }
 
   function renderApp() {
@@ -319,7 +344,7 @@
     }
 
     if (STATE.route === 'cat' && STATE.exam) {
-      app.innerHTML = renderShell(renderCatView(), false, true);
+      app.innerHTML = renderCatView(); // layar penuh tanpa sidebar
     } else if (isAdminRoute) {
       app.innerHTML = renderShell(renderAdminView(), true, false);
     } else {
@@ -706,219 +731,126 @@
     }
   }
 
+  // Ujian yang belum dikumpulkan dan waktunya masih berjalan (tersimpan di perangkat ini)
+  function findRunningExam() {
+    for (const p of (STATE.boot.paketList || [])) {
+      try {
+        const s = JSON.parse(localStorage.getItem(LS_EXAM_PREFIX + p.PaketID) || 'null');
+        if (s && s.endTimeMs > Date.now()) return { paket: p, done: Object.values(s.answers || {}).filter(Boolean).length };
+      } catch (_) {}
+    }
+    return null;
+  }
+  const paketSpec = p => `${esc(p.JumlahSoal)} soal, ${esc(p.DurasiMenit)} menit, passing grade ${esc(p.PassingGrade)}`;
+  const katClass = k => 'ax-cat-' + (k === 'CPNS Hukum' ? 'cpns' : (k === 'UPA' ? 'upa' : 'hakim'));
+  const lulusPill = s => `<span class="pill ${s === 'Lulus' ? 'pill-success' : 'pill-danger'}">${esc(s)}</span>`;
+  const KATEGORI = ['Semua', 'Calon Hakim', 'CPNS Hukum', 'UPA'];
+  const katTabs = (action, cur) => `<div class="ax-tabs">${KATEGORI.map(c => `<button type="button" data-action="${action}" data-cat="${c}" aria-pressed="${cur === c}">${c}</button>`).join('')}</div>`;
+
+  function renderSkorChart(rows) {
+    const max = Math.max(100, ...rows.map(r => Math.max(Number(r.SkorTotal) || 0, Number(r.PassingGrade) || 0)));
+    const pgs = [...new Set(rows.map(r => Number(r.PassingGrade) || 0))];
+    const pg = pgs.length === 1 ? pgs[0] : 0; // garis batas hanya bila semua paket berbatas sama
+    return `<div>
+      <div class="ov-bars px-skor">
+        ${rows.map(r => `<button data-action="open-review" data-sesi="${esc(r.SesiID)}" title="${esc(r.JudulPaket)}: ${esc(r.SkorTotal)}, ${esc(r.StatusLulus)}" aria-label="Buka pembahasan ${esc(r.JudulPaket)}, skor ${esc(r.SkorTotal)}"><i style="height:${Math.max(0, r.SkorTotal) / max * 82}%"></i></button>`).join('')}
+        ${pg ? `<div class="px-line" style="bottom:${pg / max * 82}%"><span>Passing grade ${pg}</span></div>` : ''}
+      </div>
+      <div class="ov-axis">${rows.map(r => { const d = new Date(r.WaktuSelesai); return `<span><b>${esc(r.SkorTotal)}</b><br>${isNaN(d) ? '' : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })}</span>`; }).join('')}</div>
+    </div>`;
+  }
+
   function renderDashboard() {
     const boot = STATE.boot;
     const user = boot.user;
-    const riwayatAll = boot.riwayat || [];
     const pakets = boot.paketList || [];
-
-    // Filter chart & list by category + search
+    const stats = boot.stats || {};
     const q = STATE.searchQuery.toLowerCase().trim();
-    const filteredHistory = riwayatAll.filter(r => {
-      const matchCat = STATE.chartFilterCat === 'Semua' || r.KategoriSeleksi === STATE.chartFilterCat;
-      const matchQ = !q || String(r.JudulPaket).toLowerCase().includes(q) || String(r.KategoriSeleksi).toLowerCase().includes(q);
-      return matchCat && matchQ;
-    });
-
+    const filteredHistory = (boot.riwayat || []).filter(r =>
+      (STATE.chartFilterCat === 'Semua' || r.KategoriSeleksi === STATE.chartFilterCat)
+      && (!q || String(r.JudulPaket).toLowerCase().includes(q) || String(r.KategoriSeleksi).toLowerCase().includes(q)));
     const chartSource = filteredHistory.slice(0, 8).reverse();
-    const maxScore = Math.max(100, ...chartSource.map(r => Math.max(r.SkorTotal, r.PassingGrade || 0)));
-    const bestScore = chartSource.length ? Math.max(...chartSource.map(r => r.SkorTotal)) : 0;
-
-    const displayedHistory = STATE.historyShowAll ? filteredHistory : filteredHistory.slice(0, 5);
+    const displayed = STATE.historyShowAll ? filteredHistory : filteredHistory.slice(0, 5);
     const nextPkg = pakets.find(p => p.aksesStatus === 'Aktif') || pakets[0];
+    const run = findRunningExam();
+    const first = esc(String(user.nama || 'Peserta').split(' ')[0]);
+    const mini = (ico, label, val) => `<div class="px-mini"><span class="ov-stat-ico">${ico}</span><div><strong>${esc(val ?? 0)}</strong><small>${label}</small></div></div>`;
 
     return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <h1>Ringkasan Belajar</h1>
-            <p>Pantau perkembangan skor CAT dan kesiapan ujian hukum Anda (${esc(user.targetSeleksi)}).</p>
+      <div class="page-body"><div class="ov-grid">
+        <section class="px-hero">
+          <div class="px-hero-t">
+            <h1>Selamat datang, ${first}</h1>
+            <p>${run ? `${esc(run.paket.JudulPaket)} masih berjalan. ${run.done} dari ${esc(run.paket.JumlahSoal)} soal sudah terjawab dan waktu ujian terus berjalan.` : `Lanjutkan persiapan ${esc(user.targetSeleksi || 'seleksi hukum')} Anda dengan simulasi CAT.`}</p>
+            <div>${run
+              ? `<button class="btn px-white" data-action="start-exam" data-paket="${esc(run.paket.PaketID)}">Lanjutkan Ujian${LUC.arrow}</button>`
+              : `<button class="btn px-white" data-action="nav" data-route="paket">Pilih Paket Tryout${LUC.arrow}</button>`}</div>
           </div>
-          <div class="page-head-actions">
-            <button class="btn btn-secondary" data-action="export-history-csv">${ICO.download} Ekspor Excel/CSV</button>
-            <button class="btn btn-primary" data-action="print-dashboard-pdf">${ICO.download} Unduh Laporan PDF</button>
-          </div>
+          ${ART_SCALES}
+        </section>
+
+        <section class="ov-card px-minis">
+          ${mini(LUC.history, 'Total sesi', stats.totalSelesai)}${mini(LUC.target, 'Rata-rata skor', stats.rataSkor)}${mini(LUC.award, 'Tingkat lulus', (stats.persenLulus ?? 0) + '%')}
+        </section>
+
+        <div class="ov-21">
+          <section class="ov-card ov-pad">
+            <div class="ov-head"><h2>Perkembangan skor</h2>
+              <select class="select px-auto" id="dash-cat-filter" aria-label="Jenis seleksi">${KATEGORI.map(c => `<option value="${c}" ${STATE.chartFilterCat === c ? 'selected' : ''}>${c === 'Semua' ? 'Semua seleksi' : c}</option>`).join('')}</select></div>
+            ${chartSource.length ? renderSkorChart(chartSource) : adminEmpty(LUC.target, 'Belum ada skor', 'Selesaikan simulasi CAT pertama untuk melihat perkembangan skor di sini.')}
+          </section>
+          <section class="ov-card ov-pad px-reko">
+            <div><h2>Rekomendasi tryout</h2>
+            ${nextPkg ? `<h3 class="ax-h3">${esc(nextPkg.JudulPaket)}</h3><p class="ax-p">${esc(nextPkg.Deskripsi)}</p><p class="ov-note">${paketSpec(nextPkg)}</p>` : '<p class="ax-p">Belum ada paket yang tersedia.</p>'}</div>
+            ${nextPkg ? (nextPkg.aksesStatus === 'Aktif'
+              ? `<button class="btn btn-primary btn-full" data-action="start-exam" data-paket="${esc(nextPkg.PaketID)}">Mulai Simulasi</button>`
+              : `<button class="btn btn-primary btn-full" data-action="open-payment-modal" data-paket="${esc(nextPkg.PaketID)}">Buka Akses</button>`) : ''}
+          </section>
         </div>
 
-        <div class="card chart-card">
-          <div class="chart-toolbar">
-            <div class="chart-filters">
-              <span class="pill pill-neutral">Total Sesi: ${boot.stats.totalSelesai} • Rata-rata: ${boot.stats.rataSkor} • Lulus: ${boot.stats.persenLulus}%</span>
-              <select class="select" style="width:auto;min-height:34px;padding:4px 12px;" id="dash-cat-filter">
-                <option value="Semua" ${STATE.chartFilterCat === 'Semua' ? 'selected' : ''}>Semua Seleksi</option>
-                <option value="Calon Hakim" ${STATE.chartFilterCat === 'Calon Hakim' ? 'selected' : ''}>Calon Hakim</option>
-                <option value="CPNS Hukum" ${STATE.chartFilterCat === 'CPNS Hukum' ? 'selected' : ''}>CPNS Hukum</option>
-                <option value="UPA" ${STATE.chartFilterCat === 'UPA' ? 'selected' : ''}>UPA</option>
-              </select>
-            </div>
-            <div class="chart-legend">
-              <span><i class="legend-dot" style="background:var(--rose-bar)"></i>Skor Tryout</span>
-              <span><i class="legend-dot" style="background:var(--gold)"></i>Skor Terbaik / Lulus</span>
-            </div>
-          </div>
-
-          ${chartSource.length ? `
-            <div class="bar-chart-wrap">
-              <div class="chart-gridlines">
-                <div class="chart-gridline"><span>${maxScore}</span></div>
-                <div class="chart-gridline"><span>${Math.round(maxScore * 0.66)}</span></div>
-                <div class="chart-gridline"><span>${Math.round(maxScore * 0.33)}</span></div>
-                <div class="chart-gridline"><span>0</span></div>
-              </div>
-              ${chartSource.map((r, i) => {
-                const pct = Math.max(10, Math.round((r.SkorTotal / maxScore) * 100));
-                const isBest = r.SkorTotal === bestScore;
-                return `
-                  <div class="bar-col ${isBest ? 'highlight' : ''}" data-action="open-review" data-sesi="${esc(r.SesiID)}">
-                    <div class="bar-tooltip">Skor: ${r.SkorTotal} | ${esc(r.StatusLulus)}</div>
-                    <div class="bar-stick" style="height:${pct}%"></div>
-                    <span class="bar-label">S${i + 1}</span>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          ` : `
-            <div class="empty-state">
-              <div class="empty-ico">📊</div>
-              <h3>Belum Ada Grafik Perkembangan</h3>
-              <p>Selesaikan simulasi CAT pertama Anda untuk melihat statistik skor di sini.</p>
-              <button class="btn btn-primary btn-sm" data-action="nav" data-route="paket">Pilih Paket Simulasi</button>
-            </div>
-          `}
-        </div>
-
-        <div class="dashboard-split">
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-              <h2 style="font-size:17px;">Riwayat Ujian Terbaru</h2>
-              ${filteredHistory.length > 5 ? `<button class="btn btn-ghost btn-sm" data-action="toggle-history-all">${STATE.historyShowAll ? 'Ringkas' : 'Lihat Semua (' + filteredHistory.length + ')'}</button>` : ''}
-            </div>
-
-            ${displayedHistory.length ? `
-              <div class="history-list">
-                ${displayedHistory.map(r => {
-                  const pillCls = r.StatusLulus === 'Lulus' ? 'pill-success' : 'pill-danger';
-                  return `
-                    <div class="history-row">
-                      <div class="history-main">
-                        <strong>${esc(r.JudulPaket)}</strong>
-                        <small>${esc(fmtDate(r.WaktuSelesai))} • ${r.PersentaseBenar}% Benar</small>
-                      </div>
-                      <div class="history-meta">
-                        <span class="mono" style="font-weight:700;">Skor: ${r.SkorTotal}</span>
-                        <span class="pill ${pillCls}">${esc(r.StatusLulus)}</span>
-                        <button class="btn btn-ghost btn-sm" data-action="open-review" data-sesi="${esc(r.SesiID)}">Pembahasan</button>
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
-            ` : `
-              <div class="empty-state">
-                <div class="empty-ico">⚖️</div>
-                <h3>Belum Ada Riwayat Ujian</h3>
-                <p>Mulai simulasi CAT untuk mendapatkan evaluasi skor instan.</p>
-                <button class="btn btn-primary btn-sm" data-action="nav" data-route="paket">Mulai Simulasi Pertama</button>
-              </div>
-            `}
-          </div>
-
-          <div class="highlight-promo-card">
-            <span class="pill pill-danger">📅 Rekomendasi Tryout</span>
-            <h3>${nextPkg ? esc(nextPkg.JudulPaket) : 'Simulasi CAT Hukum'}</h3>
-            <p>${nextPkg ? esc(nextPkg.Deskripsi) : 'Persiapkan diri menghadapi ujian seleksi profesi dan instansi hukum.'}</p>
-            ${nextPkg ? `
-              <div class="promo-spec-box">
-                <span>Durasi &amp; Soal</span>
-                <strong>${nextPkg.DurasiMenit} Menit • ${nextPkg.JumlahSoal} Soal</strong>
-              </div>
-              <button class="btn btn-primary btn-full" data-action="start-exam" data-paket="${esc(nextPkg.PaketID)}">Mulai Simulasi →</button>
-            ` : `
-              <button class="btn btn-primary btn-full" data-action="nav" data-route="paket">Jelajahi Paket →</button>
-            `}
-          </div>
-        </div>
-      </div>
-    `;
+        <section class="ov-card">
+          <div class="ax-toolbar px-sb"><h2>Riwayat ujian</h2><div class="ax-row">
+            <button class="btn btn-secondary btn-sm" data-action="export-history-csv">${LUC.download}Ekspor CSV</button>
+            <button class="btn btn-secondary btn-sm" data-action="print-dashboard-pdf">${LUC.exam}Laporan PDF</button></div></div>
+          ${displayed.length ? adminTable(['Paket', 'Selesai', 'Benar', 'Skor', 'Hasil', ''], displayed.map(r => [
+            `<strong>${esc(r.JudulPaket)}</strong>`, esc(fmtDate(r.WaktuSelesai)), esc(r.PersentaseBenar) + '%', `<strong>${esc(r.SkorTotal)}</strong>`, lulusPill(r.StatusLulus),
+            `<button class="btn btn-secondary btn-sm" data-action="open-review" data-sesi="${esc(r.SesiID)}">Pembahasan</button>`]))
+            + (filteredHistory.length > 5 ? `<div class="ax-pager"><span>${displayed.length} dari ${filteredHistory.length} ujian</span><button class="btn btn-secondary btn-sm" data-action="toggle-history-all">${STATE.historyShowAll ? 'Ringkas' : 'Lihat Semua'}</button></div>` : '')
+            : adminEmpty(LUC.history, 'Belum ada riwayat ujian', 'Hasil simulasi yang Anda kumpulkan akan muncul di sini.')}
+        </section>
+      </div></div>`;
   }
 
   function renderKatalogPaket() {
-    const pakets = STATE.boot.paketList || [];
     const q = STATE.searchQuery.toLowerCase().trim();
-    const isPaymentFocus = STATE.route === 'pembayaran';
+    const isPay = STATE.route === 'pembayaran';
+    const filtered = (STATE.boot.paketList || []).filter(p =>
+      (STATE.paketFilterCat === 'Semua' || p.KategoriSeleksi === STATE.paketFilterCat)
+      && (!q || String(p.JudulPaket).toLowerCase().includes(q) || String(p.Deskripsi).toLowerCase().includes(q))
+      && (!isPay || p.IsBerbayar || p.aksesStatus !== 'Aktif'));
+    const akses = { Aktif: ['pill-success', LUC.ok, 'Aktif'], Menunggu: ['pill-warning', LUC.clock, 'Menunggu verifikasi'], Ditolak: ['pill-danger', LUC.no, 'Ditolak'] };
+    const [title, sub] = isPay ? ['Pembayaran', 'Status akses paket berbayar dan bukti transfer Anda.']
+      : (STATE.route === 'latihan' ? ['Latihan Soal', 'Pilih paket untuk berlatih sesuai target seleksi Anda.'] : ['Try Out', 'Pilih paket simulasi CAT sesuai target seleksi Anda.']);
 
-    const filtered = pakets.filter(p => {
-      const catMatch = STATE.paketFilterCat === 'Semua' || p.KategoriSeleksi === STATE.paketFilterCat;
-      const qMatch = !q || String(p.JudulPaket).toLowerCase().includes(q) || String(p.Deskripsi).toLowerCase().includes(q);
-      const payMatch = !isPaymentFocus || p.IsBerbayar || p.aksesStatus !== 'Aktif';
-      return catMatch && qMatch && payMatch;
-    });
-
-    const cats = ['Semua', 'Calon Hakim', 'CPNS Hukum', 'UPA'];
-
-    return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <h1>${isPaymentFocus ? 'Pembayaran &amp; Akses Paket Tryout' : (STATE.route === 'latihan' ? 'Latihan Soal &amp; Bank Materi' : 'Katalog Simulasi Try Out CAT')}</h1>
-            <p>Pilih paket simulasi CAT/CBT hukum sesuai target ujian Anda dan kelola status aksesnya.</p>
-          </div>
-        </div>
-
-        <div class="filter-pills">
-          ${cats.map(c => `
-            <button class="filter-pill ${STATE.paketFilterCat === c ? 'active' : ''}" data-action="filter-paket-cat" data-cat="${esc(c)}">${esc(c)}</button>
-          `).join('')}
-        </div>
-
-        ${filtered.length ? `
-          <div class="packages-grid">
-            ${filtered.map(p => {
-              let badgeCls = 'pill-neutral', badgeTxt = 'Terkunci';
-              if (p.aksesStatus === 'Aktif') { badgeCls = 'pill-success'; badgeTxt = '● Aktif'; }
-              else if (p.aksesStatus === 'Menunggu') { badgeCls = 'pill-warning'; badgeTxt = '● Menunggu Verifikasi'; }
-              else if (p.aksesStatus === 'Ditolak') { badgeCls = 'pill-danger'; badgeTxt = '✕ Ditolak'; }
-
-              return `
-                <div class="package-card card-hover">
-                  <div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                      <span class="pill pill-neutral nowrap">${esc(p.KategoriSeleksi)}</span>
-                      <span class="pill ${badgeCls} nowrap">${badgeTxt}</span>
-                    </div>
-                    <h3 style="font-size:17px;margin:14px 0 6px;">${esc(p.JudulPaket)}</h3>
-                    <p style="font-size:13px;color:var(--text-secondary);margin:0;">${esc(p.Deskripsi)}</p>
-                    <div class="package-spec-box">
-                      📄 ${p.JumlahSoal} Soal • ⏱️ ${p.DurasiMenit} Menit • 🎯 Passing Grade ${p.PassingGrade}
-                    </div>
-                    ${p.catatanAdmin ? `<div style="font-size:12px;color:var(--danger-text);background:var(--danger-bg);padding:8px 10px;border-radius:8px;margin-bottom:12px;">Catatan Admin: ${esc(p.catatanAdmin)}</div>` : ''}
-                  </div>
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:12px;border-top:1px solid var(--border);">
-                    <div>
-                      <small style="display:block;font-size:11px;color:var(--text-secondary);">Biaya Akses</small>
-                      <strong style="color:${p.Harga ? 'var(--text-heading)' : 'var(--success-text)'}">${fmtRupiah(p.Harga)}</strong>
-                    </div>
-                    ${p.aksesStatus === 'Aktif'
-                      ? `<button class="btn btn-primary" data-action="start-exam" data-paket="${esc(p.PaketID)}">Mulai Tes →</button>`
-                      : (p.aksesStatus === 'Menunggu'
-                        ? `<button class="btn btn-secondary" data-action="open-payment-modal" data-paket="${esc(p.PaketID)}">Perbarui Bukti</button>`
-                        : `<button class="btn btn-outline-crimson" data-action="open-payment-modal" data-paket="${esc(p.PaketID)}">Buka Akses / Bayar</button>`)
-                    }
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        ` : `
-          <div class="empty-state">
-            <div class="empty-ico">📚</div>
-            <h3>Tidak Ada Paket yang Cocok</h3>
-            <p>Coba ubah filter kategori atau kata kunci pencarian Anda.</p>
-            <button class="btn btn-secondary btn-sm" data-action="filter-paket-cat" data-cat="Semua">Tampilkan Semua Paket</button>
-          </div>
-        `}
-      </div>
-    `;
+    return `<div class="page-body">
+      ${adminHead(title, sub)}
+      ${katTabs('filter-paket-cat', STATE.paketFilterCat)}
+      ${filtered.length ? `<div class="ax-cards">${filtered.map(p => {
+        const a = akses[p.aksesStatus] || ['pill-neutral', LUC.lock, 'Terkunci'];
+        const id = esc(p.PaketID);
+        return `<article class="ov-card ax-paket">
+          <div class="ax-cover ${katClass(p.KategoriSeleksi)}">${esc(p.KategoriSeleksi)}</div>
+          <div class="ax-paket-in">
+            <div><span class="pill ${a[0]}">${a[1]}${a[2]}</span><h2 style="margin-top:10px">${esc(p.JudulPaket)}</h2><p class="ax-p">${esc(p.Deskripsi)}</p><p class="ov-note" style="margin-top:8px">${paketSpec(p)}</p>
+              ${p.catatanAdmin ? `<p class="px-note"><strong>Catatan admin:</strong> ${esc(p.catatanAdmin)}</p>` : ''}</div>
+            <div class="ax-between"><strong>${fmtRupiah(p.Harga)}</strong>${p.aksesStatus === 'Aktif'
+              ? `<button class="btn btn-primary" data-action="start-exam" data-paket="${id}">Mulai Tes</button>`
+              : `<button class="btn btn-secondary" data-action="open-payment-modal" data-paket="${id}">${p.aksesStatus === 'Menunggu' ? 'Perbarui Bukti' : 'Buka Akses'}</button>`}</div>
+          </div></article>`;
+      }).join('')}</div>` : `<section class="ov-card">${isPay && !q && STATE.paketFilterCat === 'Semua'
+        ? adminEmpty(LUC.ok, 'Tidak ada tagihan', 'Semua paket yang tersedia sudah aktif.')
+        : adminEmpty(LUC.inbox, 'Tidak ada paket yang cocok', 'Ubah jenis seleksi atau kata kunci pencarian.', '<button class="btn btn-secondary btn-sm" data-action="filter-paket-cat" data-cat="Semua">Tampilkan Semua Paket</button>')}</section>`}
+    </div>`;
   }
 
   // ========================================================================
@@ -971,106 +903,56 @@
     const ex = STATE.exam;
     const qList = ex.questions || [];
     const q = qList[ex.currentIdx] || qList[0];
-    const answeredCount = qList.filter(item => !!ex.answers[item.SoalID]).length;
+    const n = ex.currentIdx + 1;
+    const last = n >= qList.length;
+    const answered = qList.filter(item => !!ex.answers[item.SoalID]).length;
     const remSec = Math.max(0, Math.floor((ex.endTimeMs - Date.now()) / 1000));
-    const currentAns = ex.answers[q.SoalID] || '';
-    const isFlagged = !!ex.flags[q.SoalID];
+    const current = ex.answers[q.SoalID] || '';
+    const flagged = !!ex.flags[q.SoalID];
+    const submit = cls => `<button class="btn btn-primary ${cls}" data-action="cat-confirm-submit">Kumpulkan</button>`;
 
-    return `
-      <header class="cat-topbar">
-        <div class="cat-topbar-left">
-          <button class="mobile-menu-btn" data-action="toggle-mobile-menu">${ICO.menu}</button>
-          <button class="cat-back-btn" data-action="nav" data-route="paket" title="Kembali ke daftar paket">←</button>
-          <div>
-            <strong style="font-family:var(--font-display);font-size:15.5px;">${esc(ex.paket.JudulPaket)}</strong>
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px;">
-          <span class="pill pill-danger">● Sesi Aktif</span>
-        </div>
+    return `<div class="ex" style="--z:${STATE.catZoom}">
+      <header class="ex-top">
+        <button class="icon-btn" data-action="nav" data-route="paket" aria-label="Kembali ke daftar paket">${LUC.left}</button>
+        <div class="ex-title"><h2>${esc(ex.paket.JudulPaket)}</h2><span class="ov-note">${answered} dari ${qList.length} terjawab</span></div>
+        <div class="ex-timer" role="timer" aria-label="Sisa waktu">${LUC.clock}<span id="cat-timer-val" class="${remSec <= 300 ? 'urgent' : ''}">${fmtHMS(remSec)}</span></div>
+        ${submit('ex-wide')}
       </header>
+      <div class="ex-prog"><i style="width:${answered / Math.max(1, qList.length) * 100}%"></i></div>
 
-      <div class="cat-workspace">
-        <div class="cat-control-stack">
-          <div class="cat-mini-card">
-            <div class="cat-mini-label">Test</div>
-            <strong style="font-family:var(--font-display);font-size:14.5px;display:block;">${esc(q.SubMateri || ex.paket.KategoriSeleksi)}</strong>
+      <main class="ex-body">
+        <section>
+          <div class="ax-between">
+            <div><h1>Soal ${n}</h1><span class="ov-note">${esc(q.SubMateri)}${q.TingkatKesulitan ? ', ' + esc(String(q.TingkatKesulitan).toLowerCase()) : ''}</span></div>
+            <div class="ax-row" style="gap:2px"><button class="icon-btn" data-action="cat-zoom" data-step="-0.1" aria-label="Perkecil teks">${LUC.zout}</button><button class="icon-btn" data-action="cat-zoom" data-step="0.1" aria-label="Perbesar teks">${LUC.zin}</button></div>
           </div>
+          <div class="ex-q">${esc(q.Pertanyaan).replace(/\n/g, '<br>')}</div>
+          ${q.GambarURL ? `<img class="cat-q-img" src="${esc(q.GambarURL)}" alt="Ilustrasi soal">` : ''}
+          <div class="ex-opts" role="radiogroup" aria-label="Pilihan jawaban">
+            ${['A', 'B', 'C', 'D', 'E'].map(o => q['Opsi' + o] ? `<button class="ex-opt" role="radio" aria-checked="${current === o}" data-action="cat-select" data-soal="${esc(q.SoalID)}" data-opt="${o}"><b>${o}</b><span>${esc(q['Opsi' + o])}</span></button>` : '').join('')}
+          </div>
+        </section>
 
-          <div class="cat-mini-card">
-            <div class="cat-mini-label"><span>Sisa Waktu</span><span>⏱️</span></div>
-            <div id="cat-timer-val" class="cat-timer-display ${remSec <= 300 ? 'urgent' : ''}">${fmtHMS(remSec)}</div>
-          </div>
+        <aside class="ov-card ex-nums ${STATE.catNumsOpen ? 'open' : ''}">
+          <div class="ax-between"><h2>Nomor soal</h2><button class="icon-btn ex-narrow" data-action="cat-nums" aria-label="Tutup daftar nomor">${LUC.x}</button></div>
+          <div class="ex-grid">${qList.map((item, i) => {
+            const f = !!ex.flags[item.SoalID], a = !!ex.answers[item.SoalID];
+            return `<button class="${f ? 'f' : (a ? 'a' : '')}" data-action="cat-jump" data-idx="${i}" ${i === ex.currentIdx ? 'aria-current="true"' : ''} aria-label="Soal ${i + 1}, ${f ? 'ragu-ragu' : (a ? 'dijawab' : 'belum dijawab')}">${i + 1}</button>`;
+          }).join('')}</div>
+          <div class="ov-key"><span><i style="background:var(--crimson-deep)"></i>Dijawab</span><span><i style="background:#F59E0B"></i>Ragu-ragu</span><span><i style="border:1px solid var(--border-input)"></i>Belum</span></div>
+          <span class="ov-note">Passing grade: <strong>${esc(ex.paket.PassingGrade)}</strong></span>
+          ${submit('ex-narrow')}
+        </aside>
+        <button class="ex-scrim ${STATE.catNumsOpen ? 'open' : ''}" data-action="cat-nums" aria-label="Tutup daftar nomor"></button>
+      </main>
 
-          <div class="cat-mini-card">
-            <div class="cat-mini-label">
-              <span>Soal</span>
-              <span style="color:var(--text-secondary);font-weight:500;">${answeredCount}/${qList.length} Terjawab</span>
-            </div>
-            <div class="cat-num-grid">
-              ${qList.map((item, idx) => {
-                const ans = !!ex.answers[item.SoalID];
-                const flg = !!ex.flags[item.SoalID];
-                const act = idx === ex.currentIdx;
-                let cls = '';
-                if (flg) cls += ' flagged';
-                else if (ans) cls += ' answered';
-                if (act) cls += ' active';
-                return `<button class="q-tile ${cls}" data-action="cat-jump" data-idx="${idx}">${idx + 1}</button>`;
-              }).join('')}
-            </div>
-            <div class="cat-legend">
-              <span><i class="leg-dot" style="background:var(--crimson-vivid)"></i>Dijawab</span>
-              <span><i class="leg-dot" style="background:var(--gold)"></i>Ragu-ragu</span>
-              <span><i class="leg-dot" style="background:#fff;border:1px solid var(--border-input)"></i>Belum</span>
-              <span><i class="leg-dot" style="background:#fff;border:2px solid var(--crimson-deep)"></i>Aktif</span>
-            </div>
-          </div>
-
-          <div class="cat-mini-card">
-            <div class="cat-mini-label">Target Passing Grade</div>
-            <strong style="font-family:var(--font-display);font-size:14px;">Nilai Ambang Batas: <span style="color:var(--crimson-vivid)">${ex.paket.PassingGrade}</span></strong>
-          </div>
-        </div>
-
-        <div class="cat-question-card">
-          <div class="cat-q-header">
-            <button class="btn btn-secondary btn-sm" data-action="cat-prev" ${ex.currentIdx === 0 ? 'disabled' : ''}>← Sebelumnya</button>
-            <div class="cat-q-title">
-              <strong>Pertanyaan ${ex.currentIdx + 1}</strong>
-              <small>${esc(q.SubMateri)} • ${esc(q.TingkatKesulitan)}</small>
-            </div>
-            <button class="btn btn-secondary btn-sm" data-action="cat-next" ${ex.currentIdx >= qList.length - 1 ? 'disabled' : ''}>Selanjutnya →</button>
-          </div>
-
-          <div class="cat-q-body">
-            <div>${esc(q.Pertanyaan).replace(/\n/g, '<br>')}</div>
-            ${q.GambarURL ? `<img class="cat-q-img" src="${esc(q.GambarURL)}" alt="Ilustrasi soal">` : ''}
-          </div>
-
-          <div class="cat-options">
-            ${['A', 'B', 'C', 'D', 'E'].map(opt => {
-              const text = q['Opsi' + opt];
-              if (!text) return '';
-              const sel = currentAns === opt;
-              return `
-                <div class="cat-option ${sel ? 'selected' : ''}" data-action="cat-select" data-soal="${esc(q.SoalID)}" data-opt="${opt}">
-                  <span class="cat-radio"></span>
-                  <div><b>${opt}.</b> ${esc(text)}</div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-
-          <div class="cat-q-footer">
-            <button class="btn ${isFlagged ? 'btn-amber-solid' : 'btn-amber'}" data-action="cat-flag" data-soal="${esc(q.SoalID)}">
-              🚩 ${isFlagged ? 'Ditandai Ragu-ragu' : 'Tandai Ragu-ragu'}
-            </button>
-            <button class="btn btn-primary" data-action="cat-confirm-submit">Submit Jawaban ✓</button>
-          </div>
-        </div>
-      </div>
-    `;
+      <footer class="ex-foot"><div>
+        <button class="btn btn-secondary" data-action="cat-prev" ${n === 1 ? 'disabled' : ''} aria-label="Soal sebelumnya">${LUC.left}<span class="ex-lbl">Sebelumnya</span></button>
+        <div class="ax-row" style="flex-wrap:nowrap"><button class="btn btn-secondary ex-narrow" data-action="cat-nums" aria-label="Daftar nomor soal">${LUC.grid}</button>
+        <button class="btn btn-secondary ${flagged ? 'ex-flag' : ''}" data-action="cat-flag" data-soal="${esc(q.SoalID)}" aria-pressed="${flagged}">${LUC.flag}Ragu-ragu</button></div>
+        <button class="btn btn-primary" data-action="${last ? 'cat-confirm-submit' : 'cat-next'}" aria-label="${last ? 'Kumpulkan ujian' : 'Soal berikutnya'}">${last ? 'Kumpulkan' : `<span class="ex-lbl">Berikutnya</span>${LUC.right}`}</button>
+      </div></footer>
+    </div>`;
   }
 
   // ========================================================================
@@ -1078,241 +960,92 @@
   // ========================================================================
   function renderReviewView() {
     const rev = STATE.review;
-    if (!rev) return '<div class="page-body"><div class="empty-state"><h3>Data pembahasan belum dimuat.</h3></div></div>';
+    if (!rev) return `<div class="page-body"><section class="ov-card">${adminEmpty(LUC.inbox, 'Pembahasan belum dimuat', 'Buka kembali dari riwayat ujian di Beranda.')}</section></div>`;
     const sum = rev.summary;
-    const items = rev.reviewItems || [];
     const subMap = sum.SkorPerSubMateri || {};
     const isPass = sum.StatusLulus === 'Lulus';
     const durMin = Math.max(1, Math.round((sum.DurasiTerpakaiDetik || 0) / 60));
-
+    const gap = Number(sum.SkorTotal) - Number(sum.PassingGrade);
     const q = STATE.reviewSearch.toLowerCase().trim();
-    const filteredItems = items.filter(it => {
+    const items = (rev.reviewItems || []).filter(it => {
       if (STATE.reviewFilter === 'salah' && it.status === 'benar') return false;
       if (STATE.reviewFilter === 'ragu' && !it.isFlagged) return false;
-      if (q && !String(it.Pertanyaan).toLowerCase().includes(q) && !String(it.SubMateri).toLowerCase().includes(q)) return false;
-      return true;
+      return !q || String(it.Pertanyaan).toLowerCase().includes(q) || String(it.SubMateri).toLowerCase().includes(q);
     });
+    const fig = (ico, label, val) => `<div><span class="px-fig">${ico}${label}</span><strong>${esc(val)}</strong></div>`;
+    const ans = (it, key, label, cls) => `<div class="px-ans ${cls}"><b>${esc(key || '–')}</b><span><small>${label}</small>${key ? esc(it['Opsi' + key] || '') : 'Tidak dijawab'}</span></div>`;
 
-    return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <button class="btn btn-ghost btn-sm" style="margin-bottom:6px;padding-left:0;" data-action="nav" data-route="dashboard">← Kembali ke Ringkasan</button>
-            <h1>Hasil &amp; Pembahasan Simulasi CAT</h1>
-            <p>${esc(sum.JudulPaket)} • Diselesaikan pada ${esc(fmtDate(sum.WaktuSelesai))}</p>
-          </div>
-          <div class="page-head-actions">
-            <button class="btn btn-secondary" data-action="export-review-csv">${ICO.download} Ekspor CSV/Excel</button>
-            <button class="btn btn-primary" data-action="print-review-pdf">${ICO.download} Unduh Rapor PDF</button>
-          </div>
+    return `<div class="page-body"><div class="ov-grid">
+      <div class="page-head" style="margin:0"><div><h1>Hasil Tryout</h1><p>${esc(sum.JudulPaket)}, ${esc(fmtDate(sum.WaktuSelesai))}</p></div>
+        <div class="page-head-actions"><button class="btn btn-secondary" data-action="nav" data-route="dashboard">${LUC.left}Beranda</button><button class="btn btn-secondary" data-action="export-review-csv">${LUC.download}Ekspor CSV</button><button class="btn btn-primary" data-action="print-review-pdf">${LUC.exam}Unduh Rapor PDF</button></div></div>
+
+      <section class="ov-card px-result">
+        <div class="px-score ${isPass ? '' : 'fail'}">
+          <div class="px-score-n"><strong>${esc(sum.SkorTotal)}</strong><span>dari ${esc(sum.SkorMaksimal)}<br>passing grade ${esc(sum.PassingGrade)}</span></div>
+          <div><h2>${isPass ? 'Anda lulus passing grade' : 'Belum lulus passing grade'}</h2><p>${esc(sum.PersentaseBenar)}% jawaban benar${isNaN(gap) ? '' : (gap >= 0 ? `, ${gap} poin di atas batas` : `, kurang ${-gap} poin dari batas`)}.</p></div>
         </div>
+        <div class="px-figs">${fig(LUC.ok, 'Benar', sum.benarCount)}${fig(LUC.no, 'Salah', sum.salahCount)}${fig(LUC.help, 'Kosong', sum.kosongCount)}${fig(LUC.clock, 'Waktu', durMin + ' menit')}</div>
+      </section>
 
-        <div class="metrics-3col">
-          <div class="metric-card">
-            <div class="metric-card-top"><span>Skor Total</span><span>📊</span></div>
-            <div class="metric-big">${sum.SkorTotal} / ${sum.SkorMaksimal}</div>
-            <small style="color:var(--text-secondary);">Ambang batas kelulusan: ${sum.PassingGrade} poin</small>
-          </div>
-          <div class="metric-card">
-            <div class="metric-card-top"><span>Status Kelulusan</span><span>🛡️</span></div>
-            <div style="margin:6px 0 10px;">
-              <span class="pill ${isPass ? 'pill-success' : 'pill-danger'}" style="font-size:13px;padding:7px 14px;">
-                ${isPass ? '✓ LULUS PASSING GRADE' : '✕ BELUM LULUS PASSING GRADE'}
-              </span>
-            </div>
-            <small style="color:var(--text-secondary);">Kategori: ${esc(sum.KategoriSeleksi)}</small>
-          </div>
-          <div class="metric-card">
-            <div class="metric-card-top"><span>Durasi &amp; Akurasi</span><span>⏱️</span></div>
-            <div class="metric-big" style="font-size:21px;">${durMin} Menit | ${sum.PersentaseBenar}% Benar</div>
-            <div class="progress-track"><div class="progress-fill red" style="width:${sum.PersentaseBenar}%"></div></div>
-            <small style="color:var(--text-secondary);">${sum.benarCount} benar, ${sum.salahCount} salah, ${sum.kosongCount} kosong</small>
-          </div>
-        </div>
+      <section class="ov-card ov-pad">
+        <div class="ov-head"><h2>Akurasi per sub-materi</h2><div class="ov-key"><span><i style="background:var(--crimson-vivid)"></i>Optimal, 75% ke atas</span><span><i style="background:#F59E0B"></i>Perlu evaluasi</span></div></div>
+        <div class="px-subs">${Object.keys(subMap).map(k => {
+          const s = subMap[k], pct = Number(s.persen || 0);
+          return `<div><div class="ax-between"><span>${esc(k)}</span><span class="nowrap"><strong>${pct}%</strong> <span class="ov-note">${esc(s.benar)}/${esc(s.total)}</span></span></div><div class="ov-track"><i style="width:${Math.min(100, Math.max(0, pct))}%;background:${pct >= 75 ? 'var(--crimson-vivid)' : '#F59E0B'}"></i></div></div>`;
+        }).join('')}</div>
+      </section>
 
-        <div class="card" style="margin-bottom:22px;">
-          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px;">
-            <div>
-              <h2 style="font-size:17px;">Akurasi per Sub-Materi Hukum</h2>
-              <small style="color:var(--text-secondary);">Persentase ketepatan jawaban berdasarkan bidang kompetensi hukum</small>
-            </div>
-            <div class="chart-legend">
-              <span><i class="legend-dot" style="background:var(--crimson-vivid)"></i>Optimal (&ge;75%)</span>
-              <span><i class="legend-dot" style="background:var(--gold)"></i>Perlu Evaluasi (&lt;75%)</span>
-            </div>
-          </div>
-          ${Object.keys(subMap).map(sub => {
-            const s = subMap[sub];
-            const pct = Number(s.persen || 0);
-            return `
-              <div class="submateri-row">
-                <div class="submateri-head">
-                  <span>${esc(sub)} (${s.benar}/${s.total})</span>
-                  <span class="mono nowrap">${pct}%</span>
-                </div>
-                <div class="progress-track">
-                  <div class="progress-fill ${pct >= 75 ? 'red' : 'amber'}" style="width:${pct}%"></div>
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
+      <div class="ov-head"><h2 class="px-h2">Tinjauan soal dan pembahasan</h2>
+        <div class="ax-tabs">${[['semua', 'Semua soal'], ['salah', 'Jawaban salah'], ['ragu', 'Ragu-ragu']].map(([v, l]) => `<button type="button" data-action="rev-filter" data-val="${v}" aria-pressed="${STATE.reviewFilter === v}">${l}</button>`).join('')}</div>
+        <input class="input px-search" id="rev-search-input" value="${esc(STATE.reviewSearch)}" aria-label="Cari soal" placeholder="Cari isi soal atau materi"></div>
 
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;">
-          <h2 style="font-size:18px;">Tinjauan Soal &amp; Pembahasan Praktisi</h2>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-            <input class="input" style="width:210px;min-height:34px;padding:4px 10px;" id="rev-search-input" value="${esc(STATE.reviewSearch)}" placeholder="Cari isi soal/materi...">
-            <button class="filter-pill ${STATE.reviewFilter === 'semua' ? 'active' : ''}" data-action="rev-filter" data-val="semua">Semua Soal</button>
-            <button class="filter-pill ${STATE.reviewFilter === 'salah' ? 'active' : ''}" data-action="rev-filter" data-val="salah">Jawaban Salah</button>
-            <button class="filter-pill ${STATE.reviewFilter === 'ragu' ? 'active' : ''}" data-action="rev-filter" data-val="ragu">Ragu-ragu</button>
-          </div>
-        </div>
-
-        ${filteredItems.length ? filteredItems.map(it => {
-          const isOk = it.status === 'benar';
-          const userText = it.userAnswer ? (it.userAnswer + '. ' + (it['Opsi' + it.userAnswer] || '')) : 'Tidak dijawab';
-          const keyText = it.kunciJawaban + '. ' + (it['Opsi' + it.kunciJawaban] || '');
-          return `
-            <div class="review-card">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
-                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-                  <span class="pill pill-neutral mono">Soal #${String(it.no).padStart(2, '0')}</span>
-                  <span style="font-weight:600;color:var(--text-secondary);">${esc(it.SubMateri)}</span>
-                  ${it.isFlagged ? '<span class="pill pill-warning">🚩 Ragu-ragu</span>' : ''}
-                </div>
-                <span class="pill ${isOk ? 'pill-success' : 'pill-danger'}">${isOk ? '✓ Benar' : '✕ Salah'}</span>
-              </div>
-              <p style="margin:0 0 12px;line-height:1.6;">${esc(it.Pertanyaan)}</p>
-              <div class="review-answers-grid">
-                <div class="ans-box ${isOk ? 'ok' : 'bad'}">
-                  <small style="display:block;color:var(--text-secondary);margin-bottom:3px;">Jawaban Peserta</small>
-                  <strong>${esc(userText)}</strong>
-                </div>
-                <div class="ans-box neutral">
-                  <small style="display:block;color:var(--text-secondary);margin-bottom:3px;">Kunci Jawaban</small>
-                  <strong>${esc(keyText)}</strong>
-                </div>
-              </div>
-              <div class="pembahasan-box">
-                <strong>⚖️ Pembahasan Praktisi</strong>
-                <div>${esc(it.pembahasan)}</div>
-              </div>
-            </div>
-          `;
-        }).join('') : `
-          <div class="empty-state">
-            <div class="empty-ico">🔍</div>
-            <h3>Tidak Ada Soal pada Filter Ini</h3>
-            <p>Ubah filter untuk melihat seluruh daftar pertanyaan dan pembahasan.</p>
-            <button class="btn btn-secondary btn-sm" data-action="rev-filter" data-val="semua">Tampilkan Semua Soal</button>
-          </div>
-        `}
-      </div>
-    `;
+      ${items.length ? items.map(it => {
+        const ok = it.status === 'benar';
+        return `<section class="ov-card ov-pad px-rev">
+          <div class="ov-head"><div class="ax-row" style="align-items:center"><h3>Soal ${esc(it.no)}</h3><span class="ov-note">${esc(it.SubMateri)}</span>${it.isFlagged ? `<span class="pill pill-warning">${LUC.flag}Ragu-ragu</span>` : ''}</div>
+            ${ok ? `<span class="pill pill-success">${LUC.ok}Benar</span>` : (it.userAnswer ? `<span class="pill pill-danger">${LUC.no}Salah</span>` : `<span class="pill pill-neutral">${LUC.help}Kosong</span>`)}</div>
+          <p class="px-q">${esc(it.Pertanyaan).replace(/\n/g, '<br>')}</p>
+          <div class="px-anss">${ok ? ans(it, it.kunciJawaban, 'Jawaban Anda dan kunci', 'ok') : ans(it, it.userAnswer, 'Jawaban Anda', '') + ans(it, it.kunciJawaban, 'Kunci jawaban', 'ok')}</div>
+          ${it.pembahasan ? `<div><h3>Pembahasan</h3><p class="px-q" style="margin-top:4px">${esc(it.pembahasan).replace(/\n/g, '<br>')}</p></div>` : ''}
+        </section>`;
+      }).join('') : `<section class="ov-card">${adminEmpty(LUC.inbox, 'Tidak ada soal pada filter ini', 'Ubah filter atau kata kunci pencarian.', '<button class="btn btn-secondary btn-sm" data-action="rev-filter" data-val="semua">Tampilkan Semua Soal</button>')}</section>`}
+    </div></div>`;
   }
 
   // ========================================================================
   // 7. PENGUMUMAN & LEADERBOARD
   // ========================================================================
   function renderPengumumanLeaderboard() {
-    const anns = STATE.boot.pengumuman || [];
     const pakets = STATE.boot.paketList || [];
     if (!STATE.lbPaketId && pakets.length) STATE.lbPaketId = pakets[0].PaketID;
-
     const q = STATE.searchQuery.toLowerCase().trim();
-    const filteredAnn = anns.filter(a => {
-      const catOk = STATE.annFilterCat === 'Semua' || a.Kategori === STATE.annFilterCat || a.Kategori === 'Semua';
-      const qOk = !q || String(a.Judul).toLowerCase().includes(q) || String(a.IsiRingkas).toLowerCase().includes(q);
-      return catOk && qOk;
-    });
-
-    return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <h1>Pengumuman &amp; Papan Peringkat</h1>
-            <p>Informasi resmi pembaruan bank soal serta peringkat skor tryout peserta.</p>
-          </div>
-        </div>
-
-        <div class="filter-pills">
-          <button class="filter-pill ${STATE.annTab === 'pengumuman' ? 'active' : ''}" data-action="ann-tab" data-tab="pengumuman">📢 Pengumuman Seleksi</button>
-          <button class="filter-pill ${STATE.annTab === 'leaderboard' ? 'active' : ''}" data-action="ann-tab" data-tab="leaderboard">🏆 Papan Peringkat (Leaderboard)</button>
-        </div>
-
-        ${STATE.annTab === 'pengumuman' ? `
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
-            ${['Semua', 'Calon Hakim', 'CPNS Hukum', 'UPA'].map(c => `
-              <button class="btn btn-sm ${STATE.annFilterCat === c ? 'btn-primary' : 'btn-secondary'}" data-action="ann-cat" data-cat="${esc(c)}">${esc(c)}</button>
-            `).join('')}
-          </div>
-          ${filteredAnn.length ? filteredAnn.map(a => `
-            <div class="card card-hover" style="margin-bottom:14px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
-                <span class="pill pill-danger">${esc(a.Kategori)}</span>
-                <small style="color:var(--text-secondary);">${esc(a.TanggalTerbit)}</small>
-              </div>
-              <h3 style="font-size:16px;margin-bottom:6px;">${esc(a.Judul)}</h3>
-              <p style="margin:0;color:var(--text-secondary);line-height:1.6;">${esc(a.IsiRingkas)}</p>
-            </div>
-          `).join('') : `
-            <div class="empty-state">
-              <div class="empty-ico">📢</div>
-              <h3>Belum Ada Pengumuman Terbaru</h3>
-              <p>Informasi jadwal seleksi dan update soal akan tampil di halaman ini.</p>
-            </div>
-          `}
-        ` : renderLeaderboardPanel(pakets)}
-      </div>
-    `;
+    const anns = (STATE.boot.pengumuman || []).filter(a =>
+      (STATE.annFilterCat === 'Semua' || a.Kategori === STATE.annFilterCat || a.Kategori === 'Semua')
+      && (!q || String(a.Judul).toLowerCase().includes(q) || String(a.IsiRingkas).toLowerCase().includes(q)));
+    return `<div class="page-body">
+      ${adminHead('Pengumuman &amp; Papan Peringkat', 'Informasi resmi dan peringkat skor tryout.')}
+      ${adminTabs('ann-tab', STATE.annTab, [['pengumuman', 'Pengumuman'], ['leaderboard', 'Papan peringkat']])}
+      ${STATE.annTab === 'leaderboard' ? renderLeaderboardPanel(pakets) : `<section class="ov-card">
+        <div class="ax-toolbar">${katTabs('ann-cat', STATE.annFilterCat)}</div>
+        ${anns.length ? anns.map(a => `<div class="ov-row"><div><span class="pill pill-danger">${esc(a.Kategori)}</span> <span class="ov-note">${esc(a.TanggalTerbit)}</span><h2 style="margin-top:7px">${esc(a.Judul)}</h2><p class="ax-p">${esc(a.IsiRingkas)}</p></div></div>`).join('')
+          : adminEmpty(LUC.megaphone, 'Belum ada pengumuman', 'Jadwal seleksi dan pembaruan soal akan tampil di sini.')}
+      </section>`}
+    </div>`;
   }
 
   function renderLeaderboardPanel(pakets) {
     const lb = STATE.lbData;
-    return `
-      <div class="card">
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px;">
-          <div style="display:flex;align-items:center;gap:10px;">
-            <label style="font-weight:600;">Paket Ujian:</label>
-            <select class="select" style="width:auto;min-width:260px;" id="lb-paket-select">
-              ${pakets.map(p => `<option value="${esc(p.PaketID)}" ${STATE.lbPaketId === p.PaketID ? 'selected' : ''}>${esc(p.JudulPaket)}</option>`).join('')}
-            </select>
-          </div>
-          <button class="btn btn-secondary btn-sm" data-action="load-lb">Muat Ulang Peringkat</button>
-        </div>
-
-        ${!lb ? `<div class="empty-state"><p>Memuat data papan peringkat...</p></div>` : (
-          lb.length ? `
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Peringkat</th>
-                    <th>Nama Peserta</th>
-                    <th>Target Seleksi</th>
-                    <th>Skor Total</th>
-                    <th>Durasi</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${lb.map(row => `
-                    <tr style="${row.isMe ? 'background:var(--crimson-soft);' : ''}">
-                      <td class="mono" style="font-weight:700;">#${row.rank}</td>
-                      <td><strong>${esc(row.Nama)}</strong> ${row.isMe ? '<span class="pill pill-info">Anda</span>' : ''}</td>
-                      <td>${esc(row.TargetSeleksi)}</td>
-                      <td class="mono" style="font-weight:700;">${row.SkorTotal} (${row.PersentaseBenar}%)</td>
-                      <td class="mono">${Math.max(1, Math.round(row.DurasiTerpakaiDetik / 60))} mnt</td>
-                      <td><span class="pill ${row.StatusLulus === 'Lulus' ? 'pill-success' : 'pill-danger'}">${esc(row.StatusLulus)}</span></td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>
-          ` : `<div class="empty-state"><div class="empty-ico">🏆</div><h3>Belum Ada Skor Tercatat</h3><p>Jadilah peserta pertama yang mencetak skor pada paket ini!</p></div>`
-        )}
+    return `<section class="ov-card">
+      <div class="ax-toolbar px-sb">
+        <select class="select px-lb" id="lb-paket-select" aria-label="Paket ujian">${pakets.map(p => `<option value="${esc(p.PaketID)}" ${STATE.lbPaketId === p.PaketID ? 'selected' : ''}>${esc(p.JudulPaket)}</option>`).join('')}</select>
+        <button class="btn btn-secondary" data-action="load-lb">Muat Ulang</button>
       </div>
-    `;
+      ${!lb ? `<div class="ov-pad" aria-busy="true">${'<span class="sk" style="height:40px"></span>'.repeat(5)}</div>` : (lb.length
+        ? adminTable(['Peringkat', 'Peserta', 'Target seleksi', 'Skor', 'Durasi', 'Hasil'], lb.map(row => [
+          `<strong>#${esc(row.rank)}</strong>`, `<span><strong>${esc(row.Nama)}</strong>${row.isMe ? ' <span class="pill pill-danger">Anda</span>' : ''}</span>`, esc(row.TargetSeleksi),
+          `<span class="nowrap"><strong>${esc(row.SkorTotal)}</strong> (${esc(row.PersentaseBenar)}%)</span>`, `${Math.max(1, Math.round((row.DurasiTerpakaiDetik || 0) / 60))} menit`, lulusPill(row.StatusLulus)]))
+        : adminEmpty(LUC.award, 'Belum ada skor tercatat', 'Jadilah peserta pertama yang menyelesaikan paket ini.'))}
+    </section>`;
   }
 
   // ========================================================================
@@ -1320,68 +1053,33 @@
   // ========================================================================
   function renderBiodata(focusSecurity = false) {
     const u = STATE.boot.user;
-    return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <h1>${focusSecurity ? 'Pengaturan Akun &amp; Keamanan' : 'Biodata &amp; Target Seleksi'}</h1>
-            <p>Kelola informasi profil peserta dan keamanan kata sandi akun LexGo.hukum Anda.</p>
-          </div>
-        </div>
-
-        <div class="split-review">
-          <div class="card" style="text-align:center;">
-            <div class="avatar-circle" style="width:72px;height:72px;font-size:24px;margin:0 auto 14px;border-width:2px;">${esc(initials(u.nama))}</div>
-            <h2 style="font-size:19px;margin-bottom:6px;">${esc(u.nama)}</h2>
-            <p style="margin:0 0 12px;color:var(--text-secondary);">${esc(u.email)}</p>
-            <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;">
-              <span class="pill pill-danger">${esc(u.targetSeleksi || 'Peserta')}</span>
-              <span class="pill pill-success">● ${esc(u.statusAkun || 'Aktif')}</span>
-            </div>
-          </div>
-
-          <div style="display:grid;gap:18px;">
-            <form class="card" id="form-profile">
-              <h3 style="font-size:16px;margin-bottom:14px;">Informasi Biodata</h3>
-              <div class="field">
-                <label>Nama Lengkap</label>
-                <input class="input" name="nama" required value="${esc(u.nama)}" ${u.darurat ? 'disabled' : ''}>
-              </div>
-              <div class="field">
-                <label>Email</label>
-                <input class="input" value="${esc(u.email)}" disabled>
-              </div>
-              <div class="field">
-                <label>Target Seleksi Utama</label>
-                <select class="select" name="targetSeleksi" ${u.darurat ? 'disabled' : ''}>
-                  <option value="Calon Hakim" ${u.targetSeleksi === 'Calon Hakim' ? 'selected' : ''}>Calon Hakim</option>
-                  <option value="CPNS Hukum" ${u.targetSeleksi === 'CPNS Hukum' ? 'selected' : ''}>CPNS Hukum</option>
-                  <option value="UPA" ${u.targetSeleksi === 'UPA' ? 'selected' : ''}>Ujian Profesi Advokat (UPA)</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Instansi / Asal Kampus</label>
-                <input class="input" name="instansiAsal" value="${esc(u.instansiAsal || '')}" ${u.darurat ? 'disabled' : ''}>
-              </div>
-              <button class="btn btn-primary" type="submit" ${u.darurat ? 'disabled' : ''}>Simpan Perubahan</button>
-            </form>
-
-            <form class="card" id="form-password">
-              <h3 style="font-size:16px;margin-bottom:14px;">Ubah Kata Sandi</h3>
-              <div class="field">
-                <label>Kata Sandi Lama</label>
-                <input class="input" type="password" name="oldPassword" required>
-              </div>
-              <div class="field">
-                <label>Kata Sandi Baru (min. 6 karakter)</label>
-                <input class="input" type="password" name="newPassword" minlength="6" required>
-              </div>
-              <button class="btn btn-secondary" type="submit">Perbarui Kata Sandi</button>
-            </form>
-          </div>
-        </div>
+    const dis = u.darurat ? 'disabled' : '';
+    const bio = `<form class="ov-card ov-pad" id="form-profile">
+      <h2>Biodata</h2>
+      <div class="ax-fields">
+        <div class="field"><label for="bio-nama">Nama lengkap</label><input class="input" id="bio-nama" name="nama" required value="${esc(u.nama)}" ${dis}></div>
+        <div class="field"><label for="bio-email">Email</label><input class="input" id="bio-email" value="${esc(u.email)}" disabled></div>
+        <div class="field"><label for="bio-target">Target seleksi utama</label><select class="select" id="bio-target" name="targetSeleksi" ${dis}>${[['Calon Hakim', 'Calon Hakim'], ['CPNS Hukum', 'CPNS Hukum'], ['UPA', 'Ujian Profesi Advokat (UPA)']].map(([v, l]) => `<option value="${v}" ${u.targetSeleksi === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div class="field"><label for="bio-instansi">Instansi atau kampus</label><input class="input" id="bio-instansi" name="instansiAsal" value="${esc(u.instansiAsal || '')}" ${dis}></div>
       </div>
-    `;
+      <div><button class="btn btn-primary" type="submit" ${dis}>Simpan Perubahan</button></div>
+    </form>`;
+    const pass = `<form class="ov-card ov-pad" id="form-password">
+      <h2>Ubah kata sandi</h2>
+      <div class="ax-fields">
+        <div class="field"><label for="pw-old">Kata sandi lama</label><input class="input" id="pw-old" type="password" name="oldPassword" autocomplete="current-password" required></div>
+        <div class="field"><label for="pw-new">Kata sandi baru, minimal 6 karakter</label><input class="input" id="pw-new" type="password" name="newPassword" autocomplete="new-password" minlength="6" required></div>
+      </div>
+      <div><button class="btn btn-secondary" type="submit">Perbarui Kata Sandi</button></div>
+    </form>`;
+    return `<div class="page-body">
+      ${focusSecurity ? adminHead('Akun', 'Keamanan akun dan data profil Anda.') : adminHead('Biodata', 'Data profil dan target seleksi Anda.')}
+      <div class="ax-split">
+        <section class="ov-card ov-pad ax-start"><div class="ov-who"><span class="avatar-circle px-ava">${esc(initials(u.nama))}</span><span><h2>${esc(u.nama)}</h2><small>${esc(u.email)}</small></span></div>
+          <div class="ax-row"><span class="pill pill-danger">${esc(u.targetSeleksi || 'Peserta')}</span>${statusPill(u.statusAkun || 'Aktif')}</div></section>
+        <div class="ov-grid">${focusSecurity ? pass + bio : bio + pass}</div>
+      </div>
+    </div>`;
   }
 
   // ========================================================================
@@ -1995,7 +1693,8 @@
   }
 
   async function submitExamNow(isAuto = false) {
-    if (!STATE.exam) return;
+    if (!STATE.exam || _submitting) return;
+    _submitting = true;
     const ex = STATE.exam;
     stopExamTimer();
     const totalMs = Number(ex.paket.DurasiMenit || 90) * 60000;
@@ -2010,9 +1709,12 @@
       durasiDetik: elapsedSec,
       waktuMulai: ex.waktuMulai
     });
+    _submitting = false;
 
     if (!res.success) {
-      toast(res.message || 'Gagal mengirim jawaban.', 'error');
+      // Jawaban tetap tersimpan. Timer dilanjutkan, peserta dapat menekan Kumpulkan lagi.
+      toast((res.message || 'Gagal mengirim jawaban.') + ' Jawaban Anda masih tersimpan, tekan Kumpulkan untuk mencoba lagi.', 'error');
+      if (ex.endTimeMs > Date.now() && STATE.route === 'cat') startExamTimer();
       return;
     }
 
@@ -2116,12 +1818,13 @@
           openPaymentModal(el.getAttribute('data-paket')); bindEvents();
         } else if (act === 'cat-jump') {
           STATE.exam.currentIdx = Number(el.getAttribute('data-idx'));
+          STATE.catNumsOpen = false;
           saveExamToLS();
-          render();
+          render(); window.scrollTo(0, 0);
         } else if (act === 'cat-prev') {
-          if (STATE.exam.currentIdx > 0) { STATE.exam.currentIdx--; saveExamToLS(); render(); }
+          if (STATE.exam.currentIdx > 0) { STATE.exam.currentIdx--; saveExamToLS(); render(); window.scrollTo(0, 0); }
         } else if (act === 'cat-next') {
-          if (STATE.exam.currentIdx < STATE.exam.questions.length - 1) { STATE.exam.currentIdx++; saveExamToLS(); render(); }
+          if (STATE.exam.currentIdx < STATE.exam.questions.length - 1) { STATE.exam.currentIdx++; saveExamToLS(); render(); window.scrollTo(0, 0); }
         } else if (act === 'cat-select') {
           const sid = el.getAttribute('data-soal');
           const opt = el.getAttribute('data-opt');
@@ -2133,13 +1836,19 @@
           STATE.exam.flags[sid] = !STATE.exam.flags[sid];
           saveExamToLS();
           render();
+        } else if (act === 'cat-nums') {
+          STATE.catNumsOpen = !STATE.catNumsOpen; render();
+        } else if (act === 'cat-zoom') {
+          STATE.catZoom = Math.min(1.4, Math.max(0.9, Math.round((STATE.catZoom + Number(el.getAttribute('data-step'))) * 10) / 10));
+          try { localStorage.setItem(LS_ZOOM, STATE.catZoom); } catch (_) {}
+          render();
         } else if (act === 'cat-confirm-submit') {
           const total = STATE.exam.questions.length;
           const ansCount = STATE.exam.questions.filter(q => !!STATE.exam.answers[q.SoalID]).length;
           openModal(`
-            <div class="modal-head"><h3>Akhiri Simulasi CAT?</h3><button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button></div>
-            <p style="margin:0 0 10px;">Anda telah menjawab <b>${ansCount} dari ${total}</b> soal.</p>
-            <p style="margin:0;font-size:13px;color:var(--text-secondary);">Setelah dikumpulkan, skor akan dihitung otomatis dan pembahasan praktisi langsung terbuka.</p>
+            <div class="modal-head"><h3>Kumpulkan ujian sekarang?</h3></div>
+            <p style="margin:0;"><b>${ansCount}</b> soal terjawab, <b>${total - ansCount}</b> masih kosong, dan <b>${STATE.exam.questions.filter(q => !!STATE.exam.flags[q.SoalID]).length}</b> ditandai ragu-ragu.</p>
+            <p style="margin:8px 0 0;color:var(--text-secondary);">Jawaban tidak dapat diubah setelah dikumpulkan. Skor dan pembahasan langsung terbuka.</p>
             <div class="modal-foot">
               <button class="btn btn-secondary" data-action="close-modal">Kembali ke Soal</button>
               <button class="btn btn-primary" id="btn-final-submit-exam">Ya, Kumpulkan Jawaban</button>
