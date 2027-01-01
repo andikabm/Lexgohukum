@@ -43,6 +43,10 @@
       soalFilterDiff: '',
       soalSearch: '',
       soalPage: 1,
+      soalTab: 'soal',       // soal | paket
+      verifTab: 'Menunggu',  // Menunggu | Disetujui | Ditolak | Semua
+      userFilter: 'Semua',   // Semua | Aktif | Nonaktif
+      userPage: 1,
       aksesList: null,
       selectedAksesId: '',
       usersList: null,
@@ -109,6 +113,27 @@
     root.onclick = function (e) {
       if (e.target === root) closeModal();
     };
+  }
+
+  // Dialog konfirmasi. Mengembalikan Promise<boolean>.
+  function confirmModal(title, text, okLabel) {
+    return new Promise(resolve => {
+      openModal(`
+        <div class="modal-head"><h3>${esc(title)}</h3></div>
+        <p style="margin:0;color:var(--text-secondary);">${esc(text)}</p>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" id="confirm-no" type="button">Batal</button>
+          <button class="btn btn-primary" id="confirm-yes" type="button">${esc(okLabel)}</button>
+        </div>`);
+      const root = document.getElementById('modal-root');
+      const done = ok => { document.removeEventListener('keydown', onKey); closeModal(); resolve(ok); };
+      const onKey = e => { if (e.key === 'Escape') done(false); };
+      document.addEventListener('keydown', onKey);
+      root.onclick = e => { if (e.target === root) done(false); };
+      document.getElementById('confirm-no').onclick = () => done(false);
+      document.getElementById('confirm-yes').onclick = () => done(true);
+      document.getElementById('confirm-no').focus();
+    });
   }
 
   function closeModal() {
@@ -218,6 +243,14 @@
 
   // Ikon Lucide (lucide.dev, lisensi ISC) untuk tampilan baru
   const LUC = {
+    plus: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /> <path d="M12 5v14" /></svg>',
+    edit: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></svg>',
+    upload: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <polyline points="17 8 12 3 7 8" /> <line x1="12" x2="12" y1="3" y2="15" /></svg>',
+    download: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <polyline points="7 10 12 15 17 10" /> <line x1="12" x2="12" y1="15" y2="3" /></svg>',
+    x: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg>',
+    check: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>',
+    image: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2" /> <circle cx="9" cy="9" r="2" /> <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></svg>',
+    find: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8" /> <path d="m21 21-4.3-4.3" /></svg>',
     home: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1" /> <rect width="7" height="5" x="14" y="3" rx="1" /> <rect width="7" height="9" x="14" y="12" rx="1" /> <rect width="7" height="5" x="3" y="16" rx="1" /></svg>',
     beranda: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>',
     user: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" /> <circle cx="12" cy="7" r="4" /></svg>',
@@ -1488,288 +1521,203 @@
     `;
   }
 
+  // --- Komponen bersama halaman admin ---
+  function adminHead(title, sub, actions = '') {
+    return `<div class="page-head"><div><h1>${title}</h1><p>${sub}</p></div>${actions ? `<div class="page-head-actions">${actions}</div>` : ''}</div>`;
+  }
+  function adminTabs(action, current, tabs) {
+    return `<div class="ax-tabs">${tabs.map(([id, label]) => `<button type="button" data-action="${action}" data-tab="${id}" aria-pressed="${current === id}">${label}</button>`).join('')}</div>`;
+  }
+  // cells berisi HTML yang sudah di-escape. Judul kolom dipakai sebagai label di HP.
+  function adminTable(heads, rows) {
+    return `<table class="ax-table"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(cells => `<tr>${cells.map((c, i) => `<td data-l="${heads[i]}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  }
+  function adminPager(action, page, total, count, perPage, unit) {
+    const from = (page - 1) * perPage + 1;
+    return `<div class="ax-pager"><span>${from}–${Math.min(page * perPage, count)} dari ${count} ${unit}</span><div>
+      <button class="btn btn-secondary btn-sm" data-action="${action}" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''}>Sebelumnya</button>
+      <span>${page} / ${total}</span>
+      <button class="btn btn-secondary btn-sm" data-action="${action}" data-page="${page + 1}" ${page >= total ? 'disabled' : ''}>Selanjutnya</button></div></div>`;
+  }
+  function adminEmpty(ico, title, text, extra = '') {
+    return `<div class="ov-empty">${ico}<h3>${title}</h3><p>${text}</p>${extra}</div>`;
+  }
+  function adminSkeleton(title, sub) {
+    return `<div class="page-body" aria-busy="true">${adminHead(title, sub)}<div class="ov-card ov-pad">${'<span class="sk" style="height:44px"></span>'.repeat(6)}</div></div>`;
+  }
+  function personCell(name, sub) {
+    return `<span class="ov-who"><span class="avatar-circle">${esc(initials(name))}</span><span><strong>${esc(name)}</strong><small>${esc(sub || '-')}</small></span></span>`;
+  }
+  function statusPill(s) {
+    const cls = { Menunggu: 'pill-warning', Disetujui: 'pill-success', Ditolak: 'pill-danger', Aktif: 'pill-success', Nonaktif: 'pill-neutral' }[s] || 'pill-neutral';
+    return `<span class="pill ${cls}">${esc(s)}</span>`;
+  }
+
   function renderAdminSoal() {
+    const A = STATE.admin;
     const pakets = STATE.boot.paketList || [];
-    const allSoal = STATE.admin.soalList;
-    const q = (STATE.admin.soalSearch || STATE.searchQuery || '').toLowerCase().trim();
-
-    let filtered = [];
-    let subList = [];
-    if (allSoal) {
-      subList = [...new Set(allSoal.map(s => s.SubMateri).filter(Boolean))];
-      filtered = allSoal.filter(s => {
-        if (STATE.admin.soalFilterPaket && s.PaketID !== STATE.admin.soalFilterPaket) return false;
-        if (STATE.admin.soalFilterSub && s.SubMateri !== STATE.admin.soalFilterSub) return false;
-        if (STATE.admin.soalFilterDiff && s.TingkatKesulitan !== STATE.admin.soalFilterDiff) return false;
-        if (q && !String(s.Pertanyaan).toLowerCase().includes(q) && !String(s.SoalID).toLowerCase().includes(q)) return false;
-        return true;
-      });
-    }
-
+    const allSoal = A.soalList;
+    const q = (A.soalSearch || STATE.searchQuery || '').toLowerCase().trim();
+    const subList = allSoal ? [...new Set(allSoal.map(s => s.SubMateri).filter(Boolean))] : [];
+    const filtered = (allSoal || []).filter(s => {
+      if (A.soalFilterPaket && s.PaketID !== A.soalFilterPaket) return false;
+      if (A.soalFilterSub && s.SubMateri !== A.soalFilterSub) return false;
+      if (A.soalFilterDiff && s.TingkatKesulitan !== A.soalFilterDiff) return false;
+      if (q && !String(s.Pertanyaan).toLowerCase().includes(q) && !String(s.SoalID).toLowerCase().includes(q)) return false;
+      return true;
+    });
     const perPage = 15;
     const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
-    if (STATE.admin.soalPage > totalPages) STATE.admin.soalPage = totalPages;
-    const startIdx = (STATE.admin.soalPage - 1) * perPage;
-    const pageRows = filtered.slice(startIdx, startIdx + perPage);
-    const pNameMap = {};
-    pakets.forEach(p => { pNameMap[p.PaketID] = p.JudulPaket; });
+    if (A.soalPage > totalPages) A.soalPage = totalPages;
+    const rows = filtered.slice((A.soalPage - 1) * perPage, A.soalPage * perPage);
+    const pName = {};
+    pakets.forEach(p => { pName[p.PaketID] = p.JudulPaket; });
+    const opts = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
+    const cut = s => { const x = String(s || ''); return esc(x.length > 110 ? x.slice(0, 110) + '…' : x); };
 
-    return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <h1>Manajemen Paket &amp; Bank Soal</h1>
-            <p>Kelola paket tryout CAT/CBT, butir soal hukum, tingkat kesulitan, dan kunci jawaban.</p>
-          </div>
-          <div class="page-head-actions">
-            <button class="btn btn-secondary" data-action="open-paket-modal">+ Tambah Paket</button>
-            <button class="btn btn-secondary" data-action="open-bulk-modal">+ Impor Soal Massal</button>
-            <button class="btn btn-primary" data-action="open-soal-modal">+ Tambah Soal</button>
-          </div>
+    const paketView = pakets.length ? `<div class="ax-cards">${pakets.map(p => `
+      <article class="ov-card ax-paket">
+        <div class="ax-cover ax-cat-${p.KategoriSeleksi === 'CPNS Hukum' ? 'cpns' : (p.KategoriSeleksi === 'UPA' ? 'upa' : 'hakim')}">${esc(p.KategoriSeleksi)}</div>
+        <div class="ax-paket-in">
+          <div><h2>${esc(p.JudulPaket)}</h2><p class="ov-note">${esc(p.JumlahSoal)} soal, ${esc(p.DurasiMenit)} menit, passing grade ${esc(p.PassingGrade)}</p></div>
+          ${p.StatusAktif ? `<div>${statusPill(p.StatusAktif)}</div>` : ''}
+          <div class="ax-between"><strong>${fmtRupiah(p.Harga)}</strong><button class="btn btn-secondary btn-sm" data-action="edit-paket" data-paket="${esc(p.PaketID)}">${LUC.edit}Edit</button></div>
         </div>
+      </article>`).join('')}</div>`
+      : `<section class="ov-card">${adminEmpty(LUC.inbox, 'Belum ada paket', 'Buat paket pertama, lalu tambahkan soal ke dalamnya.')}</section>`;
 
-        <div style="display:flex;gap:12px;overflow-x:auto;padding-bottom:8px;margin-bottom:16px;">
-          ${pakets.map(p => `
-            <div class="card" style="min-width:250px;padding:14px;flex-shrink:0;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
-                <span class="pill pill-neutral">${esc(p.KategoriSeleksi)}</span>
-                <button class="btn btn-ghost btn-sm" style="padding:2px 8px;" data-action="edit-paket" data-paket="${esc(p.PaketID)}">Edit</button>
-              </div>
-              <strong style="display:block;font-size:13.5px;margin-bottom:4px;">${esc(p.JudulPaket)}</strong>
-              <small style="color:var(--text-secondary);">${p.JumlahSoal} Soal • ${p.DurasiMenit}m • PG ${p.PassingGrade} • ${fmtRupiah(p.Harga)}</small>
-            </div>
-          `).join('')}
-        </div>
-
-        <div class="admin-toolbar">
-          <input class="input" style="flex:1;min-width:200px;min-height:36px;" id="admin-soal-search" value="${esc(STATE.admin.soalSearch)}" placeholder="Cari ID soal atau cuplikan pertanyaan...">
-          <select class="select" style="width:auto;min-height:36px;" id="admin-filter-paket">
-            <option value="">Semua Paket Ujian</option>
-            ${pakets.map(p => `<option value="${esc(p.PaketID)}" ${STATE.admin.soalFilterPaket === p.PaketID ? 'selected' : ''}>${esc(p.JudulPaket)}</option>`).join('')}
-          </select>
-          <select class="select" style="width:auto;min-height:36px;" id="admin-filter-sub">
-            <option value="">Semua Sub-Materi</option>
-            ${subList.map(sub => `<option value="${esc(sub)}" ${STATE.admin.soalFilterSub === sub ? 'selected' : ''}>${esc(sub)}</option>`).join('')}
-          </select>
-          <select class="select" style="width:auto;min-height:36px;" id="admin-filter-diff">
-            <option value="">Semua Kesulitan</option>
-            <option value="Mudah" ${STATE.admin.soalFilterDiff === 'Mudah' ? 'selected' : ''}>Mudah</option>
-            <option value="Sedang" ${STATE.admin.soalFilterDiff === 'Sedang' ? 'selected' : ''}>Sedang</option>
-            <option value="Sulit" ${STATE.admin.soalFilterDiff === 'Sulit' ? 'selected' : ''}>Sulit</option>
-          </select>
-          <button class="btn btn-secondary btn-sm" data-action="export-soal-csv">${ICO.download} Ekspor CSV</button>
-        </div>
-
-        ${!allSoal ? `<div class="empty-state"><p>Memuat bank soal dari server...</p></div>` : (
-          pageRows.length ? `
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>ID Soal</th>
-                    <th>Cuplikan Pertanyaan</th>
-                    <th>Paket</th>
-                    <th>Sub-Materi</th>
-                    <th>Kunci</th>
-                    <th>Kesulitan</th>
-                    <th>Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${pageRows.map(s => {
-                    const diffCls = s.TingkatKesulitan === 'Mudah' ? 'pill-success' : (s.TingkatKesulitan === 'Sulit' ? 'pill-danger' : 'pill-warning');
-                    return `
-                      <tr>
-                        <td class="mono" style="font-weight:700;white-space:nowrap;">${esc(s.SoalID)}</td>
-                        <td style="max-width:340px;">${esc(String(s.Pertanyaan).slice(0, 95))}${String(s.Pertanyaan).length > 95 ? '...' : ''}</td>
-                        <td>${esc(pNameMap[s.PaketID] || s.PaketID)}</td>
-                        <td>${esc(s.SubMateri)}</td>
-                        <td><span class="pill pill-neutral mono">${esc(s.KunciJawaban)}</span></td>
-                        <td><span class="pill ${diffCls}">${esc(s.TingkatKesulitan)}</span></td>
-                        <td style="white-space:nowrap;">
-                          <button class="btn btn-secondary btn-sm" data-action="edit-soal" data-soal="${esc(s.SoalID)}">Edit</button>
-                          <button class="btn btn-danger-outline btn-sm" data-action="delete-soal" data-soal="${esc(s.SoalID)}" data-paket="${esc(s.PaketID)}">Hapus</button>
-                        </td>
-                      </tr>
-                    `;
-                  }).join('')}
-                </tbody>
-              </table>
-              <div class="table-footer">
-                <span>Menampilkan ${startIdx + 1}–${Math.min(startIdx + perPage, filtered.length)} dari ${filtered.length} soal</span>
-                <div class="pagination">
-                  <button class="page-btn" data-action="soal-page" data-page="${Math.max(1, STATE.admin.soalPage - 1)}" ${STATE.admin.soalPage === 1 ? 'disabled' : ''}>Sebelumnya</button>
-                  <span class="pill pill-neutral">Hal ${STATE.admin.soalPage} / ${totalPages}</span>
-                  <button class="page-btn" data-action="soal-page" data-page="${Math.min(totalPages, STATE.admin.soalPage + 1)}" ${STATE.admin.soalPage === totalPages ? 'disabled' : ''}>Selanjutnya</button>
-                </div>
-              </div>
-            </div>
-          ` : `
-            <div class="empty-state">
-              <div class="empty-ico">📝</div>
-              <h3>Soal Tidak Ditemukan</h3>
-              <p>Belum ada butir soal untuk filter yang dipilih.</p>
-              <button class="btn btn-primary btn-sm" data-action="open-soal-modal">+ Tambah Soal Baru</button>
-            </div>
-          `
-        )}
+    const soalView = `<section class="ov-card">
+      <div class="ax-toolbar">
+        <input class="input ax-grow" id="admin-soal-search" value="${esc(A.soalSearch)}" aria-label="Cari soal" placeholder="Cari ID soal atau isi pertanyaan">
+        <select class="select" id="admin-filter-paket" aria-label="Paket"><option value="">Semua paket</option>${opts(pakets.map(p => [p.PaketID, p.JudulPaket]), A.soalFilterPaket)}</select>
+        <select class="select" id="admin-filter-sub" aria-label="Sub-materi"><option value="">Semua sub-materi</option>${opts(subList.map(s => [s, s]), A.soalFilterSub)}</select>
+        <select class="select" id="admin-filter-diff" aria-label="Kesulitan"><option value="">Semua kesulitan</option>${opts(['Mudah', 'Sedang', 'Sulit'].map(s => [s, s]), A.soalFilterDiff)}</select>
+        <button class="btn btn-secondary" data-action="export-soal-csv">${LUC.download}Ekspor CSV</button>
       </div>
-    `;
+      ${!allSoal ? `<div class="ov-pad" aria-busy="true">${'<span class="sk" style="height:44px"></span>'.repeat(6)}</div>` : (rows.length ? `
+        ${adminTable(['ID', 'Pertanyaan', 'Paket', 'Sub-materi', 'Kunci', 'Kesulitan', ''], rows.map(s => [
+          `<strong class="ax-id">${esc(s.SoalID)}</strong>`,
+          `<span class="ax-q">${cut(s.Pertanyaan)}</span>`,
+          esc(pName[s.PaketID] || s.PaketID),
+          esc(s.SubMateri),
+          `<strong>${esc(s.KunciJawaban)}</strong>`,
+          `<span class="pill ${s.TingkatKesulitan === 'Mudah' ? 'pill-success' : (s.TingkatKesulitan === 'Sulit' ? 'pill-danger' : 'pill-warning')}">${esc(s.TingkatKesulitan)}</span>`,
+          `<span class="ax-acts"><button class="btn btn-secondary btn-sm" data-action="edit-soal" data-soal="${esc(s.SoalID)}">Edit</button><button class="btn btn-secondary btn-sm ax-danger" data-action="delete-soal" data-soal="${esc(s.SoalID)}" data-paket="${esc(s.PaketID)}">Hapus</button></span>`
+        ]))}
+        ${adminPager('soal-page', A.soalPage, totalPages, filtered.length, perPage, 'soal')}`
+        : adminEmpty(LUC.inbox, 'Soal tidak ditemukan', 'Ubah kata kunci atau filter, atau tambahkan soal baru.', '<button class="btn btn-primary btn-sm" data-action="open-soal-modal">Tambah Soal</button>'))}
+    </section>`;
+
+    return `<div class="page-body">
+      ${adminHead('Paket &amp; Bank Soal', 'Kelola paket tryout, butir soal, tingkat kesulitan, dan kunci jawaban.', `
+        <button class="btn btn-secondary" data-action="open-bulk-modal">${LUC.upload}Impor Massal</button>
+        <button class="btn btn-secondary" data-action="open-paket-modal">${LUC.plus}Tambah Paket</button>
+        <button class="btn btn-primary" data-action="open-soal-modal">${LUC.plus}Tambah Soal</button>`)}
+      ${adminTabs('soal-tab', A.soalTab, [['soal', `Bank soal${allSoal ? ' ' + allSoal.length : ''}`], ['paket', `Paket ${pakets.length}`]])}
+      ${A.soalTab === 'paket' ? paketView : soalView}
+    </div>`;
   }
 
   function renderAdminVerif() {
-    const list = STATE.admin.aksesList;
-    if (!list) return `<div class="page-body"><div class="empty-state"><p>Memuat antrean verifikasi...</p></div></div>`;
+    const A = STATE.admin;
+    const list = A.aksesList;
+    const title = 'Verifikasi Bayar', sub = 'Cocokkan nominal dan tanggal pada bukti transfer, lalu aktifkan akses paket.';
+    if (!list) return adminSkeleton(title, sub);
+    const count = s => list.filter(a => a.StatusVerifikasi === s).length;
+    const shown = A.verifTab === 'Semua' ? list : list.filter(a => a.StatusVerifikasi === A.verifTab);
+    const sel = shown.find(a => a.AksesID === A.selectedAksesId) || shown[0];
+    const proof = a => {
+      if (!a.BuktiURL) return `<div class="ov-empty">${LUC.image}<p>Tidak ada pratinjau gambar.</p></div>`;
+      const link = /^https?:\/\//i.test(a.BuktiURL) ? `<a class="btn btn-secondary btn-sm" href="${esc(a.BuktiURL)}" target="_blank" rel="noopener">Buka berkas di tab baru</a>` : '';
+      return `<img src="${esc(a.BuktiURL)}" alt="Bukti pembayaran ${esc(a.NamaUser)}" onerror="this.remove()">${link}`;
+    };
 
-    const pending = list.filter(a => a.StatusVerifikasi === 'Menunggu');
-    const selected = list.find(a => a.AksesID === STATE.admin.selectedAksesId) || pending[0] || list[0];
-
-    return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <h1>Verifikasi Pembayaran &amp; Akses Paket</h1>
-            <p>Periksa bukti transfer peserta dan aktifkan akses paket dalam satu klik.</p>
+    return `<div class="page-body">
+      ${adminHead(title, sub)}
+      ${adminTabs('verif-tab', A.verifTab, [...['Menunggu', 'Disetujui', 'Ditolak'].map(s => [s, `${s} ${count(s)}`]), ['Semua', `Semua ${list.length}`]])}
+      ${!sel ? `<section class="ov-card">${A.verifTab === 'Menunggu'
+        ? adminEmpty(LUC.ok, 'Antrean sudah kosong', 'Bukti transfer baru akan muncul di sini.')
+        : adminEmpty(LUC.inbox, 'Tidak ada pengajuan', 'Belum ada pengajuan dengan status ini.')}</section>` : `
+      <div class="ax-split">
+        <section class="ov-card ax-queue">${shown.map(a => `
+          <button class="ov-row" data-action="select-akses" data-id="${esc(a.AksesID)}" ${a === sel ? 'aria-current="true"' : ''}>${personCell(a.NamaUser, a.JudulPaket)}<span class="ov-end">${A.verifTab === 'Semua' ? statusPill(a.StatusVerifikasi) : fmtRupiah(a.Nominal)}</span></button>`).join('')}</section>
+        <section class="ov-card ov-pad" id="verif-detail">
+          <div class="ax-between">${personCell(sel.NamaUser, sel.EmailUser)}${statusPill(sel.StatusVerifikasi)}</div>
+          <div class="ov-2">
+            <div class="ax-proof">${proof(sel)}</div>
+            <dl class="ax-dl">
+              <dt>Paket</dt><dd>${esc(sel.JudulPaket)}</dd>
+              <dt>Nominal</dt><dd class="ax-nominal">${fmtRupiah(sel.Nominal)}</dd>
+              <dt>Tanggal pengajuan</dt><dd>${esc(fmtDate(sel.TanggalPengajuan))}</dd>
+              <dt>ID pengajuan</dt><dd>${esc(sel.AksesID)}</dd>
+            </dl>
           </div>
-          <span class="pill ${pending.length ? 'pill-warning' : 'pill-success'}">${pending.length} Menunggu Verifikasi</span>
-        </div>
-
-        ${!list.length ? `
-          <div class="empty-state">
-            <div class="empty-ico">✅</div>
-            <h3>Belum Ada Pengajuan Pembayaran</h3>
-            <p>Semua pengajuan akses paket berbayar akan tampil di sini.</p>
+          <div class="field" style="margin:0"><label for="verif-catatan-input">Catatan verifikasi</label>
+            <input class="input" id="verif-catatan-input" value="${esc(sel.CatatanAdmin || '')}" placeholder="Alasan penolakan atau keterangan lain"></div>
+          <div class="ax-row">
+            <button class="btn btn-primary" data-action="verify-akses" data-id="${esc(sel.AksesID)}" data-status="Disetujui">${LUC.check}Setujui dan Aktifkan Paket</button>
+            <button class="btn btn-secondary ax-danger" data-action="verify-akses" data-id="${esc(sel.AksesID)}" data-status="Ditolak">${LUC.x}Tolak</button>
           </div>
-        ` : `
-          <div style="display:flex;gap:8px;overflow-x:auto;margin-bottom:16px;padding-bottom:6px;">
-            ${list.map(a => {
-              const stCls = a.StatusVerifikasi === 'Disetujui' ? 'pill-success' : (a.StatusVerifikasi === 'Ditolak' ? 'pill-danger' : 'pill-warning');
-              const isSel = selected && selected.AksesID === a.AksesID;
-              return `
-                <button class="card" style="min-width:220px;padding:12px;text-align:left;cursor:pointer;border:${isSel ? '2px solid var(--crimson)' : '1px solid var(--border)'}" data-action="select-akses" data-id="${esc(a.AksesID)}">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                    <strong style="font-size:13px;">${esc(a.NamaUser)}</strong>
-                    <span class="pill ${stCls}" style="font-size:10.5px;">${esc(a.StatusVerifikasi)}</span>
-                  </div>
-                  <small style="color:var(--text-secondary);">${esc(a.JudulPaket)}</small>
-                </button>
-              `;
-            }).join('')}
-          </div>
-
-          ${selected ? `
-            <div class="split-review">
-              <div class="proof-viewer">
-                ${selected.BuktiURL
-                  ? `<img src="${esc(selected.BuktiURL)}" alt="Bukti pembayaran" onerror="this.outerHTML='<a class=\\'btn btn-secondary\\' href=\\'${esc(selected.BuktiURL)}\\' target=\\'_blank\\'>Buka Berkas Bukti di Tab Baru ↗</a>'">`
-                  : '<span style="color:var(--text-secondary);">Tidak ada pratinjau gambar</span>'}
-              </div>
-              <div class="card">
-                <h2 style="font-size:17px;margin-bottom:14px;">Detail Pengajuan #${esc(selected.AksesID)}</h2>
-                <div style="display:grid;gap:10px;font-size:13.5px;margin-bottom:18px;">
-                  <div><small style="color:var(--text-secondary);display:block;">Peserta</small><strong>${esc(selected.NamaUser)} (${esc(selected.EmailUser)})</strong></div>
-                  <div><small style="color:var(--text-secondary);display:block;">Paket Dipilih</small><strong>${esc(selected.JudulPaket)}</strong></div>
-                  <div><small style="color:var(--text-secondary);display:block;">Nominal</small><strong>${fmtRupiah(selected.Nominal)}</strong></div>
-                  <div><small style="color:var(--text-secondary);display:block;">Tanggal Pengajuan</small><span>${esc(fmtDate(selected.TanggalPengajuan))}</span></div>
-                  <div><small style="color:var(--text-secondary);display:block;">Status Saat Ini</small><span class="pill ${selected.StatusVerifikasi === 'Disetujui' ? 'pill-success' : (selected.StatusVerifikasi === 'Ditolak' ? 'pill-danger' : 'pill-warning')}">${esc(selected.StatusVerifikasi)}</span></div>
-                </div>
-                <div class="field">
-                  <label>Catatan Verifikasi (Opsional / Alasan Penolakan)</label>
-                  <input class="input" id="verif-catatan-input" value="${esc(selected.CatatanAdmin || '')}" placeholder="Contoh: Dana terkonfirmasi / Bukti transfer buram">
-                </div>
-                <div style="display:grid;gap:10px;">
-                  <button class="btn btn-success btn-full" data-action="verify-akses" data-id="${esc(selected.AksesID)}" data-status="Disetujui">✓ APPROVE &amp; AKTIFKAN PAKET</button>
-                  <button class="btn btn-danger-outline btn-full" data-action="verify-akses" data-id="${esc(selected.AksesID)}" data-status="Ditolak">✕ REJECT PENGAJUAN</button>
-                </div>
-              </div>
-            </div>
-          ` : ''}
-        `}
-      </div>
-    `;
+        </section>
+      </div>`}
+    </div>`;
   }
 
   function renderAdminUsers() {
-    const users = STATE.admin.usersList;
-    if (!users) return `<div class="page-body"><div class="empty-state"><p>Memuat direktori peserta...</p></div></div>`;
-    const q = (STATE.admin.userSearch || STATE.searchQuery || '').toLowerCase().trim();
-    const filtered = users.filter(u => !q || String(u.nama).toLowerCase().includes(q) || String(u.email).toLowerCase().includes(q) || String(u.targetSeleksi).toLowerCase().includes(q));
+    const A = STATE.admin;
+    const users = A.usersList;
+    if (!users) return adminSkeleton('Direktori Peserta', 'Kelola akun dan status akses peserta.');
+    const q = (A.userSearch || STATE.searchQuery || '').toLowerCase().trim();
+    const filtered = users.filter(u => (A.userFilter === 'Semua' || (A.userFilter === 'Aktif') === (u.statusAkun === 'Aktif'))
+      && (!q || [u.nama, u.email, u.targetSeleksi].some(v => String(v).toLowerCase().includes(q))));
+    const perPage = 15;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+    if (A.userPage > totalPages) A.userPage = totalPages;
+    const rows = filtered.slice((A.userPage - 1) * perPage, A.userPage * perPage);
 
-    return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <h1>Direktori Peserta</h1>
-            <p>Kelola akun peserta terdaftar dan status aktivasi akses portal.</p>
-          </div>
-          <button class="btn btn-secondary" data-action="export-users-csv">${ICO.download} Ekspor Excel/CSV</button>
+    return `<div class="page-body">
+      ${adminHead('Direktori Peserta', 'Kelola akun dan status akses peserta.', `<button class="btn btn-secondary" data-action="export-users-csv">${LUC.download}Ekspor CSV</button>`)}
+      <section class="ov-card">
+        <div class="ax-toolbar">
+          <input class="input ax-grow" id="admin-user-search" value="${esc(A.userSearch)}" aria-label="Cari peserta" placeholder="Cari nama, email, atau target seleksi">
+          ${adminTabs('user-filter', A.userFilter, [['Semua', `Semua ${users.length}`], ['Aktif', 'Aktif'], ['Nonaktif', 'Nonaktif']])}
         </div>
-        <div class="admin-toolbar">
-          <input class="input" style="max-width:340px;min-height:36px;" id="admin-user-search" value="${esc(STATE.admin.userSearch)}" placeholder="Cari nama, email, atau target seleksi...">
-          <span class="pill pill-neutral">${filtered.length} Akun</span>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Nama</th>
-                <th>Email</th>
-                <th>Target Seleksi</th>
-                <th>Role</th>
-                <th>Status</th>
-                <th>Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filtered.map(u => `
-                <tr>
-                  <td><strong>${esc(u.nama)}</strong><br><small style="color:var(--text-secondary);">${esc(u.instansiAsal || '-')}</small></td>
-                  <td>${esc(u.email)}</td>
-                  <td>${esc(u.targetSeleksi)}</td>
-                  <td><span class="pill ${u.role === 'Admin' ? 'pill-danger' : 'pill-neutral'}">${esc(u.role)}</span></td>
-                  <td><span class="pill ${u.statusAkun === 'Aktif' ? 'pill-success' : 'pill-danger'}">${esc(u.statusAkun)}</span></td>
-                  <td>
-                    ${u.role !== 'Admin' ? `
-                      <button class="btn btn-sm ${u.statusAkun === 'Aktif' ? 'btn-danger-outline' : 'btn-secondary'}" data-action="toggle-user-status" data-id="${esc(u.userId)}" data-next="${u.statusAkun === 'Aktif' ? 'Nonaktif' : 'Aktif'}">
-                        ${u.statusAkun === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}
-                      </button>
-                    ` : '<small style="color:var(--text-secondary);">Admin Utama</small>'}
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
+        ${rows.length ? `
+          ${adminTable(['Peserta', 'Email', 'Target seleksi', 'Role', 'Status', ''], rows.map(u => {
+            const aktif = u.statusAkun === 'Aktif';
+            return [personCell(u.nama, u.instansiAsal), `<span class="ax-wrap">${esc(u.email)}</span>`, esc(u.targetSeleksi), esc(u.role), statusPill(u.statusAkun),
+              u.role !== 'Admin'
+                ? `<button class="btn btn-secondary btn-sm ${aktif ? 'ax-danger' : ''}" data-action="toggle-user-status" data-id="${esc(u.userId)}" data-nama="${esc(u.nama)}" data-next="${aktif ? 'Nonaktif' : 'Aktif'}">${aktif ? 'Nonaktifkan' : 'Aktifkan'}</button>`
+                : '<span class="ov-note">Admin utama</span>'];
+          }))}
+          ${adminPager('user-page', A.userPage, totalPages, filtered.length, perPage, 'akun')}`
+          : adminEmpty(LUC.inbox, 'Peserta tidak ditemukan', 'Ubah kata kunci atau filter status.')}
+      </section>
+    </div>`;
   }
 
   function renderAdminPengumuman() {
     const anns = STATE.boot.pengumuman || [];
-    return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <h1>Kelola Pengumuman Seleksi</h1>
-            <p>Terbitkan informasi jadwal seleksi atau pembaruan bank soal untuk seluruh peserta.</p>
-          </div>
-          <button class="btn btn-primary" data-action="open-ann-modal">+ Buat Pengumuman</button>
-        </div>
-        ${anns.map(a => `
-          <div class="card" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:16px;">
-            <div>
-              <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
-                <span class="pill pill-danger">${esc(a.Kategori)}</span>
-                <small style="color:var(--text-secondary);">${esc(a.TanggalTerbit)}</small>
-              </div>
-              <h3 style="font-size:16px;margin-bottom:4px;">${esc(a.Judul)}</h3>
-              <p style="margin:0;color:var(--text-secondary);">${esc(a.IsiRingkas)}</p>
-            </div>
-            <button class="btn btn-danger-outline btn-sm" data-action="delete-ann" data-id="${esc(a.PengumumanID)}">Hapus</button>
-          </div>
-        `).join('')}
+    return `<div class="page-body">
+      ${adminHead('Pengumuman', 'Informasi yang diterbitkan tampil di portal peserta.')}
+      <div class="ov-21">
+        <section class="ov-card ax-start">
+          <div class="ov-list-head"><h2>Sudah terbit</h2></div>
+          ${anns.length ? anns.map(a => `
+            <div class="ov-row"><div><span class="pill pill-danger">${esc(a.Kategori)}</span> <span class="ov-note">${esc(a.TanggalTerbit)}</span>
+              <h3 class="ax-h3">${esc(a.Judul)}</h3><p class="ax-p">${esc(a.IsiRingkas)}</p></div>
+              <button class="btn btn-secondary btn-sm ax-danger" data-action="delete-ann" data-id="${esc(a.PengumumanID)}">Hapus</button></div>`).join('')
+            : adminEmpty(LUC.megaphone, 'Belum ada pengumuman', 'Pengumuman yang Anda terbitkan akan muncul di sini.')}
+        </section>
+        <form class="ov-card ov-pad ax-start" id="form-save-ann">
+          <h2>Buat pengumuman</h2>
+          <div class="field"><label for="ann-judul">Judul</label><input class="input" id="ann-judul" name="Judul" required></div>
+          <div class="field"><label for="ann-kat">Kategori</label><select class="select" id="ann-kat" name="Kategori">${['Semua', 'Calon Hakim', 'CPNS Hukum', 'UPA'].map(k => `<option value="${k}">${k}</option>`).join('')}</select></div>
+          <div class="field"><label for="ann-isi">Isi ringkas</label><textarea class="textarea" id="ann-isi" name="IsiRingkas" rows="5" required></textarea></div>
+          <div><button class="btn btn-primary" type="submit">Terbitkan Pengumuman</button></div>
+        </form>
       </div>
-    `;
+    </div>`;
   }
 
   function renderAdminSistem() {
@@ -1777,75 +1725,44 @@
     const s = cfg.settings || {};
     const rah = cfg.rahasia || {};
     const mig = STATE.admin.migrasiRes;
+    const notif = s.EMAIL_NOTIF_AKTIF !== 'TIDAK';
+    const fld = (name, label) => `<div class="field"><label for="set-${name}">${label}</label><input class="input" id="set-${name}" name="${name}" value="${esc(s[name] || '')}"></div>`;
 
-    return `
-      <div class="page-body">
-        <div class="page-head">
-          <div>
-            <h1>Pengaturan, Keamanan &amp; Migrasi Database</h1>
-            <p>Konfigurasi portal publik, kredensial Script Properties tersamar, dan utilitas migrasi spreadsheet.</p>
-          </div>
-        </div>
-
-        <div class="dashboard-split" style="grid-template-columns:1fr 1fr;">
-          <form class="card" id="form-admin-settings">
-            <h2 style="font-size:16px;margin-bottom:14px;">Pengaturan Aplikasi &amp; Pembayaran</h2>
-            <div class="field"><label>Nama Bank Tujuan</label><input class="input" name="NAMA_BANK_REKENING" value="${esc(s.NAMA_BANK_REKENING || '')}"></div>
-            <div class="field"><label>Nomor Rekening</label><input class="input" name="NOMOR_REKENING" value="${esc(s.NOMOR_REKENING || '')}"></div>
-            <div class="field"><label>Atas Nama Rekening</label><input class="input" name="ATAS_NAMA_REKENING" value="${esc(s.ATAS_NAMA_REKENING || '')}"></div>
-            <div class="field"><label>Kontak Admin WhatsApp</label><input class="input" name="KONTAK_ADMIN_WA" value="${esc(s.KONTAK_ADMIN_WA || '')}"></div>
-            <div class="field">
-              <label>Notifikasi Email Otomatis (MailApp)</label>
-              <select class="select" name="EMAIL_NOTIF_AKTIF">
-                <option value="YA" ${s.EMAIL_NOTIF_AKTIF !== 'TIDAK' ? 'selected' : ''}>YA (Aktif)</option>
-                <option value="TIDAK" ${s.EMAIL_NOTIF_AKTIF === 'TIDAK' ? 'selected' : ''}>TIDAK</option>
-              </select>
-            </div>
-            <button class="btn btn-primary" type="submit">Simpan Pengaturan</button>
+    return `<div class="page-body">
+      ${adminHead('Pengaturan &amp; Migrasi', 'Rekening tujuan, rahasia server, dan pemindahan data spreadsheet.')}
+      <div class="ov-grid">
+        <div class="ov-2">
+          <form class="ov-card ov-pad" id="form-admin-settings">
+            <h2>Aplikasi dan pembayaran</h2>
+            <div class="ax-fields">${fld('NAMA_BANK_REKENING', 'Nama bank tujuan')}${fld('NOMOR_REKENING', 'Nomor rekening')}${fld('ATAS_NAMA_REKENING', 'Atas nama')}${fld('KONTAK_ADMIN_WA', 'WhatsApp admin')}</div>
+            <div class="ax-between"><span>Notifikasi email otomatis</span><span><button type="button" class="ax-switch" role="switch" aria-checked="${notif}" aria-label="Notifikasi email otomatis" data-action="toggle-notif"></button><input type="hidden" name="EMAIL_NOTIF_AKTIF" value="${notif ? 'YA' : 'TIDAK'}"></span></div>
+            <div><button class="btn btn-primary" type="submit">Simpan Pengaturan</button></div>
           </form>
-
-          <form class="card" id="form-admin-rahasia">
-            <h2 style="font-size:16px;margin-bottom:6px;">Rahasia Script Properties (Kelas A)</h2>
-            <p style="font-size:12.5px;color:var(--text-secondary);margin:0 0 14px;">Nilai tersimpan aman di server dan hanya tampil tersamar. Biarkan kosong jika tidak ingin mengubah; ketik <code>__HAPUS__</code> untuk menghapus.</p>
+          <form class="ov-card ov-pad" id="form-admin-rahasia" autocomplete="off">
+            <div><h2>Rahasia Script Properties</h2><p class="ax-p">Nilai hanya tampil tersamar. Biarkan kosong jika tidak ingin mengubah, atau ketik <code>__HAPUS__</code> untuk menghapus.</p></div>
             ${['FONNTE_TOKEN', 'GOOGLE_CLIENT_ID', 'WEBHOOK_SECRET'].map(k => {
               const info = rah[k] || {};
-              return `
-                <div class="field">
-                  <label>${k} ${info.ada ? `<span class="pill pill-success">${esc(info.samar)}</span>` : '<span class="pill pill-neutral">Belum diisi</span>'}</label>
-                  <input class="input" type="password" name="${k}" placeholder="Isi nilai baru atau biarkan kosong...">
-                </div>
-              `;
+              return `<div class="field"><div class="ax-between"><label for="rah-${k}">${k}</label>${info.ada ? `<span class="pill pill-success">${esc(info.samar)}</span>` : '<span class="pill pill-neutral">Belum diisi</span>'}</div><input class="input" id="rah-${k}" type="password" name="${k}" autocomplete="new-password" placeholder="Isi nilai baru"></div>`;
             }).join('')}
-            <button class="btn btn-secondary" type="submit">Simpan Rahasia Aman</button>
+            <div><button class="btn btn-secondary" type="submit">Simpan Rahasia</button></div>
           </form>
         </div>
-
-        <div class="card" style="margin-top:20px;">
-          <h2 style="font-size:17px;margin-bottom:6px;">Utilitas Migrasi &amp; Delta-Sync Database Spreadsheet</h2>
-          <p style="font-size:13px;color:var(--text-secondary);margin:0 0 14px;">Pindahkan atau sinkronkan data dari Spreadsheet LexGo versi lama tanpa menyentuh atau mengubah spreadsheet sumber (berbasis nama header &amp; upsert idempoten).</p>
-          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px;">
-            <input class="input" style="flex:1;min-width:260px;" id="migrasi-source-id" placeholder="Tempel ID atau URL Google Spreadsheet LAMA...">
-            <button class="btn btn-secondary" data-action="run-migrasi" data-mode="scan">🔍 Pindai (Dry-Run)</button>
-            <button class="btn btn-primary" data-action="run-migrasi" data-mode="execute">⚡ Eksekusi Migrasi / Delta Sync</button>
-          </div>
-          ${mig ? `
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr><th>Sheet</th><th>Total Sumber</th><th>Ditambah (Insert)</th><th>Diperbarui (Update)</th><th>Dilewati (Skip)</th></tr>
-                </thead>
-                <tbody>
-                  ${Object.keys(mig.summary || {}).map(sh => {
-                    const r = mig.summary[sh];
-                    return `<tr><td><strong>${esc(sh)}</strong></td><td class="mono">${r.sourceTotal ?? '-'}</td><td class="mono">${r.inserted || 0}</td><td class="mono">${r.updated || 0}</td><td class="mono">${r.skipped || 0}</td></tr>`;
-                  }).join('')}
-                </tbody>
-              </table>
+        <section class="ov-card">
+          <div class="ov-pad">
+            <div><h2>Migrasi dan delta-sync</h2><p class="ax-p">Pindai dulu untuk melihat perubahan. Spreadsheet sumber tidak diubah.</p></div>
+            <div class="ax-row">
+              <input class="input ax-grow" id="migrasi-source-id" aria-label="Spreadsheet lama" placeholder="ID atau URL Google Spreadsheet lama">
+              <button class="btn btn-secondary" data-action="run-migrasi" data-mode="scan">${LUC.find}Pindai</button>
+              <button class="btn btn-primary" data-action="run-migrasi" data-mode="execute">${LUC.db}Jalankan Migrasi</button>
             </div>
-          ` : ''}
-        </div>
+          </div>
+          ${mig ? adminTable(['Sheet', 'Total sumber', 'Ditambah', 'Diperbarui', 'Dilewati'], Object.keys(mig.summary || {}).map(sh => {
+            const r = mig.summary[sh];
+            return [`<strong>${esc(sh)}</strong>`, esc(r.sourceTotal ?? '-'), esc(r.inserted || 0), esc(r.updated || 0), esc(r.skipped || 0)];
+          })) : ''}
+        </section>
       </div>
-    `;
+    </div>`;
   }
 
   // ========================================================================
@@ -2002,32 +1919,6 @@
     `, true);
   }
 
-  function openAnnModal() {
-    openModal(`
-      <div class="modal-head">
-        <h3>Buat Pengumuman Baru</h3>
-        <button class="btn btn-ghost btn-sm" data-action="close-modal">✕</button>
-      </div>
-      <form id="form-save-ann">
-        <div class="field"><label>Judul Pengumuman</label><input class="input" name="Judul" required></div>
-        <div class="field">
-          <label>Kategori</label>
-          <select class="select" name="Kategori">
-            <option value="Semua">Semua</option>
-            <option value="Calon Hakim">Calon Hakim</option>
-            <option value="CPNS Hukum">CPNS Hukum</option>
-            <option value="UPA">UPA</option>
-          </select>
-        </div>
-        <div class="field"><label>Isi Ringkas</label><textarea class="textarea" name="IsiRingkas" required></textarea></div>
-        <div class="modal-foot">
-          <button class="btn btn-secondary" type="button" data-action="close-modal">Batal</button>
-          <button class="btn btn-primary" type="submit">Terbitkan Pengumuman</button>
-        </div>
-      </form>
-    `);
-  }
-
   // ========================================================================
   // EKSPOR CSV / EXCEL & CETAK RAPOR PDF
   // ========================================================================
@@ -2167,15 +2058,19 @@
     } else if (route === 'admin-soal') {
       const res = await api('listSoal', {});
       if (res.success) { STATE.admin.soalList = res.data; render(); }
+      else if (STATE.route === route) toast(res.message || 'Data gagal dimuat.', 'error');
     } else if (route === 'admin-verif') {
       const res = await api('listAkses');
       if (res.success) { STATE.admin.aksesList = res.data; render(); }
+      else if (STATE.route === route) toast(res.message || 'Data gagal dimuat.', 'error');
     } else if (route === 'admin-users') {
       const res = await api('listUsers');
       if (res.success) { STATE.admin.usersList = res.data; render(); }
+      else if (STATE.route === route) toast(res.message || 'Data gagal dimuat.', 'error');
     } else if (route === 'admin-sistem') {
       const res = await api('getAdminConfig');
       if (res.success) { STATE.admin.configData = res.data; render(); }
+      else if (STATE.route === route) toast(res.message || 'Data gagal dimuat.', 'error');
     }
   }
 
@@ -2296,7 +2191,7 @@
         } else if (act === 'open-bulk-modal') {
           openBulkImportModal(); bindEvents();
         } else if (act === 'delete-soal') {
-          if (!confirm('Hapus butir soal ini secara permanen?')) return;
+          if (!await confirmModal('Hapus butir soal ini?', 'Soal dihapus permanen dan tidak dapat dikembalikan.', 'Hapus')) return;
           const res = await api('deleteSoal', { soalId: el.getAttribute('data-soal'), paketId: el.getAttribute('data-paket') });
           if (res.success) { toast('Soal dihapus.', 'success'); loadRouteData('admin-soal'); refreshBoot(true); }
           else toast(res.message, 'error');
@@ -2307,26 +2202,42 @@
           downloadCSV('bank_soal_lexgo.csv', ['SoalID', 'PaketID', 'SubMateri', 'Pertanyaan', 'OpsiA', 'OpsiB', 'OpsiC', 'OpsiD', 'OpsiE', 'Kunci', 'Bobot', 'Kesulitan', 'Pembahasan'], rows);
         } else if (act === 'select-akses') {
           STATE.admin.selectedAksesId = el.getAttribute('data-id'); render();
+          const det = document.getElementById('verif-detail');
+          if (det && window.innerWidth <= 1024) det.scrollIntoView({ block: 'start' });
         } else if (act === 'verify-akses') {
           const catEl = document.getElementById('verif-catatan-input');
+          const btns = document.querySelectorAll('[data-action="verify-akses"]');
+          btns.forEach(b => { b.disabled = true; }); // cegah kirim ganda
           const res = await api('verifyAkses', {
             aksesId: el.getAttribute('data-id'),
             status: el.getAttribute('data-status'),
             catatan: catEl ? catEl.value : ''
           });
           if (res.success) { toast('Status verifikasi diperbarui!', 'success'); loadRouteData('admin-verif'); loadRouteData('admin-overview'); }
-          else toast(res.message, 'error');
+          else { toast(res.message, 'error'); btns.forEach(b => { b.disabled = false; }); }
         } else if (act === 'export-users-csv') {
           const rows = (STATE.admin.usersList || []).map(u => [u.userId, u.nama, u.email, u.targetSeleksi, u.instansiAsal, u.role, u.statusAkun, u.tanggalDaftar]);
           downloadCSV('peserta_lexgo.csv', ['UserID', 'Nama', 'Email', 'TargetSeleksi', 'Instansi', 'Role', 'Status', 'TanggalDaftar'], rows);
         } else if (act === 'toggle-user-status') {
+          if (el.getAttribute('data-next') === 'Nonaktif' && !await confirmModal('Nonaktifkan akun ' + (el.getAttribute('data-nama') || 'ini') + '?', 'Status akun peserta berubah menjadi Nonaktif. Anda dapat mengaktifkannya lagi.', 'Nonaktifkan')) return;
           const res = await api('toggleUserStatus', { userId: el.getAttribute('data-id'), statusAkun: el.getAttribute('data-next') });
           if (res.success) { toast('Status akun diperbarui.', 'success'); loadRouteData('admin-users'); }
           else toast(res.message, 'error');
-        } else if (act === 'open-ann-modal') {
-          openAnnModal(); bindEvents();
+        } else if (act === 'soal-tab') {
+          STATE.admin.soalTab = el.getAttribute('data-tab'); render();
+        } else if (act === 'verif-tab') {
+          STATE.admin.verifTab = el.getAttribute('data-tab'); STATE.admin.selectedAksesId = ''; render();
+        } else if (act === 'user-filter') {
+          STATE.admin.userFilter = el.getAttribute('data-tab'); STATE.admin.userPage = 1; render();
+        } else if (act === 'user-page') {
+          STATE.admin.userPage = Number(el.getAttribute('data-page')); render();
+        } else if (act === 'toggle-notif') {
+          // Mengisi input tersembunyi EMAIL_NOTIF_AKTIF; tersimpan saat form dikirim.
+          const on = el.getAttribute('aria-checked') !== 'true';
+          el.setAttribute('aria-checked', String(on));
+          el.nextElementSibling.value = on ? 'YA' : 'TIDAK';
         } else if (act === 'delete-ann') {
-          if (!confirm('Hapus pengumuman ini?')) return;
+          if (!await confirmModal('Hapus pengumuman ini?', 'Pengumuman akan hilang dari portal peserta.', 'Hapus')) return;
           const res = await api('deletePengumuman', { pengumumanId: el.getAttribute('data-id') });
           if (res.success) { toast('Pengumuman dihapus.', 'success'); refreshBoot(true); }
           else toast(res.message, 'error');
@@ -2334,12 +2245,15 @@
           const srcEl = document.getElementById('migrasi-source-id');
           const mode = el.getAttribute('data-mode');
           if (!srcEl || !srcEl.value.trim()) { toast('Masukkan ID/URL Spreadsheet sumber terlebih dahulu.', 'warning'); return; }
-          if (mode === 'execute' && !confirm('Jalankan migrasi / delta-sync ke database aktif sekarang?')) return;
+          const sourceId = srcEl.value.trim();
+          if (mode === 'execute' && !await confirmModal('Jalankan migrasi sekarang?', 'Data dari spreadsheet lama ditulis ke database aktif. Pastikan hasil pindai sudah benar.', 'Jalankan')) return;
           toast(mode === 'scan' ? 'Memindai spreadsheet sumber...' : 'Menjalankan migrasi data...', 'info');
-          const res = await api('migrasi', { sourceId: srcEl.value.trim(), mode });
+          const res = await api('migrasi', { sourceId, mode });
           if (res.success) {
             STATE.admin.migrasiRes = res.data;
             render();
+            const again = document.getElementById('migrasi-source-id');
+            if (again) again.value = sourceId;
             toast(mode === 'scan' ? 'Pemindaian selesai!' : 'Migrasi selesai!', 'success');
             if (mode === 'execute') refreshBoot(true);
           } else {
@@ -2352,6 +2266,12 @@
     // Inputs & Filters
     const gs = document.getElementById('global-search-input');
     if (gs) gs.oninput = (e) => { STATE.searchQuery = e.target.value; render(); };
+
+    if (gs) gs.onkeydown = (e) => {
+      // Enter dari halaman admin yang tidak punya daftar membuka Direktori Peserta
+      const r = STATE.route;
+      if (e.key === 'Enter' && r.startsWith('admin-') && r !== 'admin-soal' && r !== 'admin-users') { go('admin-users'); loadRouteData('admin-users'); }
+    };
 
     const dcf = document.getElementById('dash-cat-filter');
     if (dcf) dcf.onchange = (e) => { STATE.chartFilterCat = e.target.value; render(); };
@@ -2371,7 +2291,7 @@
     const afd = document.getElementById('admin-filter-diff');
     if (afd) afd.onchange = (e) => { STATE.admin.soalFilterDiff = e.target.value; STATE.admin.soalPage = 1; render(); };
     const aus = document.getElementById('admin-user-search');
-    if (aus) aus.oninput = (e) => { STATE.admin.userSearch = e.target.value; render(); };
+    if (aus) aus.oninput = (e) => { STATE.admin.userSearch = e.target.value; STATE.admin.userPage = 1; render(); };
 
     // Forms
     const fLogin = document.getElementById('form-login');
