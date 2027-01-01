@@ -2100,7 +2100,7 @@
         } else if (act === 'open-review') {
           openReview(el.getAttribute('data-sesi'));
         } else if (act === 'open-payment-modal') {
-          openPaymentModal(el.getAttribute('data-paket'));
+          openPaymentModal(el.getAttribute('data-paket')); bindEvents();
         } else if (act === 'cat-jump') {
           STATE.exam.currentIdx = Number(el.getAttribute('data-idx'));
           saveExamToLS();
