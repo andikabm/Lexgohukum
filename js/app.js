@@ -1566,8 +1566,10 @@
   // ========================================================================
   async function startExam(paketId) {
     const savedRaw = localStorage.getItem(LS_EXAM_PREFIX + paketId);
+    let savedSesi = '';
+    try { savedSesi = (JSON.parse(savedRaw || '{}') || {}).sesiId || ''; } catch (_) {}
     toast('Menyiapkan lembar soal CAT...', 'info');
-    const res = await api('startExam', { paketId });
+    const res = await api('startExam', { paketId, sesiId: savedSesi });
     if (!res.success) {
       toast(res.message || 'Gagal memulai ujian.', 'error');
       return;
@@ -1581,6 +1583,10 @@
         if (parsed.endTimeMs && parsed.endTimeMs > Date.now()) saved = parsed;
       } catch (_) {}
     }
+    // Server yang mencatat waktu mengirim sisaDetik. Jawaban tersimpan hanya dipakai bila sesinya sama,
+    // supaya ujian peserta lain di perangkat yang sama tidak ikut terbawa.
+    const serverTimed = Number(d.sisaDetik) > 0;
+    if (serverTimed && saved && saved.sesiId !== d.sesiId) saved = null;
 
     STATE.exam = {
       sesiId: saved ? saved.sesiId : d.sesiId,
@@ -1589,7 +1595,8 @@
       currentIdx: saved ? Math.min(saved.currentIdx || 0, d.questions.length - 1) : 0,
       answers: saved ? (saved.answers || {}) : {},
       flags: saved ? (saved.flags || {}) : {},
-      endTimeMs: saved ? saved.endTimeMs : (Date.now() + Number(d.paket.DurasiMenit || 90) * 60000),
+      endTimeMs: serverTimed ? Date.now() + Number(d.sisaDetik) * 1000
+        : (saved ? saved.endTimeMs : Date.now() + Number(d.paket.DurasiMenit || 90) * 60000),
       waktuMulai: saved ? saved.waktuMulai : d.serverStartTs
     };
     saveExamToLS();
